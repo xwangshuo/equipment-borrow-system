@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="org.jeecg.modules.eqapply.mapper.EqApplyMapper">
+
+    <!-- 同一设备在重叠时段内已占用的台数：已通过、已借出、已超期、待二级审批都占用容量 -->
+    <select id="sumOccupied" resultType="java.lang.Integer">
+        SELECT IFNULL(SUM(num), 0) FROM eq_apply
+        WHERE del_flag = 0
+          AND equipment_id = #{equipmentId}
+          AND status IN ('1','3','5','6')
+          AND start_time &lt; #{endTime}
+          AND end_time &gt; #{startTime}
+        <if test="excludeId != null and excludeId != ''">
+          AND id &lt;&gt; #{excludeId}
+        </if>
+    </select>
+
+    <!-- 设备当前在借台数：已借出、已超期 -->
+    <select id="countOnLoan" resultType="java.lang.Integer">
+        SELECT IFNULL(SUM(num), 0) FROM eq_apply
+        WHERE del_flag = 0
+          AND equipment_id = #{equipmentId}
+          AND status IN ('3','5')
+    </select>
+
+    <!-- 设备尚未结束的单据数：待审批、已通过、已借出、已超期、待二级审批 -->
+    <select id="countActiveByEquipment" resultType="java.lang.Integer">
+        SELECT COUNT(*) FROM eq_apply
+        WHERE del_flag = 0
+          AND equipment_id = #{equipmentId}
+          AND status IN ('0','1','3','5','6')
+    </select>
+
+    <!-- 设备尚未结束的单号，删除拦截时提示用 -->
+    <select id="selectActiveApplyNos" resultType="java.lang.String">
+        SELECT apply_no FROM eq_apply
+        WHERE del_flag = 0
+          AND equipment_id = #{equipmentId}
+          AND status IN ('0','1','3','5','6')
+        ORDER BY create_time
+        LIMIT 5
+    </select>
+
+    <!-- 状态 CAS：并发审批、借出、归还、取消时保证只有一个请求生效 -->
+    <update id="casStatus">
+        UPDATE eq_apply
+        SET status = #{to}, update_by = #{operator}, update_time = NOW()
+        WHERE id = #{id} AND status = #{from} AND del_flag = 0
+    </update>
+
+    <!-- 一级审批：写入审批人，同时保留一级审批人信息 -->
+    <update id="reviewFirst">
+        UPDATE eq_apply
+        SET status = #{toStatus},
+            approver = #{approver},
+            approve_time = #{approveTime},
+            approve_remark = #{remark},
+            first_approver = #{approver},
+            first_approver_id = #{approverId},
+            first_approve_time = #{approveTime},
+            update_by = #{operator},
+            update_time = #{approveTime}
+        WHERE id = #{id} AND status = #{fromStatus} AND del_flag = 0
+    </update>
+
+    <!-- 二级审批：保留一级审批人，不覆盖 -->
+    <update id="reviewNext">
+        UPDATE eq_apply
+        SET status = #{toStatus},
+            approver = #{approver},
+            approve_time = #{approveTime},
+            approve_remark = #{remark},
+            update_by = #{operator},
+            update_time = #{approveTime}
+        WHERE id = #{id} AND status = #{fromStatus} AND del_flag = 0
+    </update>
+
+    <!-- 续借：带状态条件，避免与取消/归还并发时把已终结单据改掉 -->
+    <update id="renewEndTime">
+        UPDATE eq_apply
+        SET end_time = #{endTime}, update_by = #{operator}, update_time = NOW()
+        WHERE id = #{id} AND status = #{fromStatus} AND del_flag = 0
+    </update>
+
+    <!-- 批量标记超期 -->
+    <update id="markOverdueBatch">
+        UPDATE eq_apply
+        SET status = '5', update_time = #{now}
+        WHERE status = '3' AND end_time &lt; #{now} AND del_flag = 0
+    </update>
+
+    <!-- 查询用户绑定的角色编码，用于读取 eq_role_rule 中的借用天数规则 -->
+    <select id="selectRoleCodes" resultType="java.lang.String">
+        SELECT r.role_code
+        FROM sys_user_role ur
+        JOIN sys_role r ON r.id = ur.role_id
+        WHERE ur.user_id = #{userId}
+    </select>
+
+</mapper>
