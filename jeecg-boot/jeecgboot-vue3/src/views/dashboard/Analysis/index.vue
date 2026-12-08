@@ -3,7 +3,7 @@
     <!-- 页头 -->
     <section class="eq-home__head">
       <div class="eq-home__head-copy">
-        <h1 class="eq-home__title">运营首页</h1>
+        <h1 class="eq-home__title">运营工作台</h1>
         <div class="eq-home__head-meta">
           <span class="eq-home__role">当前角色 · {{ roleLabel }}</span>
           <span class="eq-home__range">数据范围：{{ scopeLabel }} · 共 {{ applyTotal }} 条申请</span>
