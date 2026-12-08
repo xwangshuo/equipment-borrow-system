@@ -4,9 +4,9 @@
     <header class="eq-login__topbar">
       <span class="eq-login__brand">
         <span class="eq-login__logo">
-          <img src="../../../assets/images/logo-eq.svg" alt="设备借用与预约管理系统" />
+          <img src="../../../assets/images/logo-eq.svg" alt="实验室资源共建共享平台" />
         </span>
-        <span class="eq-login__brand-name">设备借用与预约管理系统</span>
+        <span class="eq-login__brand-name">实验室资源共建共享平台</span>
       </span>
     </header>
 
@@ -22,9 +22,9 @@
 
       <div class="eq-login__card">
         <div class="eq-login__badge">
-          <img src="../../../assets/images/logo-eq.svg" alt="设备借用与预约管理系统" />
+          <img src="../../../assets/images/logo-eq.svg" alt="实验室资源共建共享平台" />
         </div>
-        <p class="eq-login__brandline">设备借用与预约管理系统</p>
+        <p class="eq-login__brandline">实验室资源共建共享平台</p>
 
         <LoginForm />
         <ForgetPasswordForm />

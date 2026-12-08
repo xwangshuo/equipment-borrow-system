@@ -1,0 +1,74 @@
+package org.jeecg.modules.eqboard.mapper;
+
+import java.util.List;
+import java.util.Map;
+
+import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Select;
+
+/**
+ * @Description: 运营看板统计查询
+ * @Author: jeecg-boot
+ * @Date:   2026-12-08
+ * @Version: V1.0
+ */
+@Mapper
+public interface EqBoardMapper {
+
+    /** 核心指标 */
+    @Select("SELECT " +
+            "(SELECT COUNT(*) FROM eq_equipment WHERE del_flag = 0 AND status <> '4') AS equipmentCount, " +
+            "(SELECT COALESCE(SUM(total_num),0) FROM eq_equipment WHERE del_flag = 0 AND status <> '4') AS equipmentTotal, " +
+            "(SELECT COALESCE(SUM(available_num),0) FROM eq_equipment WHERE del_flag = 0 AND status <> '4') AS equipmentAvailable, " +
+            "(SELECT COUNT(*) FROM eq_room WHERE del_flag = 0 AND status = '1') AS roomCount, " +
+            "(SELECT COUNT(*) FROM eq_consumable WHERE del_flag = 0 AND status = '1') AS consumableCount, " +
+            "(SELECT COUNT(*) FROM eq_consumable WHERE del_flag = 0 AND status = '1' AND available_num <= warn_threshold) AS lowStockCount, " +
+            "(SELECT COUNT(*) FROM eq_apply WHERE del_flag = 0) AS applyCount, " +
+            "(SELECT COUNT(*) FROM eq_apply WHERE del_flag = 0 AND status = '3') AS onLoanCount, " +
+            "(SELECT COUNT(*) FROM eq_booking WHERE del_flag = 0 AND booking_date = CURDATE()) AS todayBookingCount, " +
+            "(SELECT COUNT(*) FROM eq_booking WHERE del_flag = 0 AND status = '0') AS pendingBookingCount, " +
+            "(SELECT COUNT(*) FROM eq_transfer WHERE del_flag = 0 AND status = '0') AS pendingTransferCount, " +
+            "(SELECT COUNT(*) FROM eq_disposal WHERE del_flag = 0 AND status = '0') AS pendingDisposalCount, " +
+            "(SELECT COALESCE(SUM(cost),0) FROM eq_repair WHERE del_flag = 0 AND repair_date >= DATE_FORMAT(CURDATE(),'%Y-%m-01')) AS monthRepairCost")
+    Map<String, Object> summary();
+
+    /** 设备状态分布 */
+    @Select("SELECT status, COUNT(*) AS cnt, COALESCE(SUM(total_num),0) AS total FROM eq_equipment " +
+            "WHERE del_flag = 0 GROUP BY status ORDER BY status")
+    List<Map<String, Object>> equipmentStatus();
+
+    /** 近 14 天借用申请趋势 */
+    @Select("SELECT DATE_FORMAT(create_time,'%m-%d') AS day, COUNT(*) AS cnt FROM eq_apply " +
+            "WHERE del_flag = 0 AND create_time >= DATE_SUB(CURDATE(), INTERVAL 13 DAY) " +
+            "GROUP BY DATE_FORMAT(create_time,'%m-%d') ORDER BY day")
+    List<Map<String, Object>> applyTrend();
+
+    /** 场地预约热度 TOP5 */
+    @Select("SELECT room_name AS name, COUNT(*) AS cnt FROM eq_booking " +
+            "WHERE del_flag = 0 AND status IN ('1','3','4') GROUP BY room_name ORDER BY cnt DESC LIMIT 5")
+    List<Map<String, Object>> roomTop();
+
+    /** 近 6 个月维修成本 */
+    @Select("SELECT DATE_FORMAT(repair_date,'%Y-%m') AS month, COALESCE(SUM(cost),0) AS cost FROM eq_repair " +
+            "WHERE del_flag = 0 AND repair_date >= DATE_SUB(CURDATE(), INTERVAL 5 MONTH) " +
+            "GROUP BY DATE_FORMAT(repair_date,'%Y-%m') ORDER BY month")
+    List<Map<String, Object>> repairCost();
+
+    /** 耗材领用 TOP5 */
+    @Select("SELECT consumable_name AS name, COALESCE(SUM(num),0) AS total FROM eq_consume_record " +
+            "WHERE del_flag = 0 AND status = '1' GROUP BY consumable_name ORDER BY total DESC LIMIT 5")
+    List<Map<String, Object>> consumableTop();
+
+    /** 借用申请状态分布 */
+    @Select("SELECT status, COUNT(*) AS cnt FROM eq_apply WHERE del_flag = 0 GROUP BY status")
+    List<Map<String, Object>> applyStatus();
+
+    /** 场地预约状态分布 */
+    @Select("SELECT status, COUNT(*) AS cnt FROM eq_booking WHERE del_flag = 0 GROUP BY status")
+    List<Map<String, Object>> bookingStatus();
+
+    /** 各院系资产分布（按所属部门） */
+    @Select("SELECT COALESCE(NULLIF(sys_org_code,''),'未分配') AS dept, COALESCE(SUM(total_num),0) AS total " +
+            "FROM eq_equipment WHERE del_flag = 0 AND status <> '4' GROUP BY sys_org_code ORDER BY total DESC LIMIT 6")
+    List<Map<String, Object>> deptDistribution();
+}

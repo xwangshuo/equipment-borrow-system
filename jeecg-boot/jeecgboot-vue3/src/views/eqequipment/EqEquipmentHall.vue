@@ -114,7 +114,7 @@
 
 <script lang="ts" name="eqequipment-eqEquipmentHall" setup>
   import { computed, onMounted, reactive, ref } from 'vue';
-  import { useRouter } from 'vue-router';
+  import { useRouter, useRoute } from 'vue-router';
   import { list as listEquipment } from './EqEquipment.api';
   import { list as listCategory } from '../equipment/EqCategory.api';
   import { usePermission } from '/@/hooks/web/usePermission';
@@ -124,6 +124,7 @@
   const APPLY_PATH = '/borrow-center/eqApplyList';
 
   const router = useRouter();
+  const route = useRoute();
   const permissionStore = usePermissionStore();
   const { hasPermission } = usePermission();
 
@@ -280,6 +281,12 @@
   }
 
   onMounted(() => {
+    // 支持从平台首页搜索直接带入关键词
+    const fromQuery = String(route.query.keyword || '').trim();
+    if (fromQuery) {
+      keyword.value = fromQuery;
+      searchKey.value = fromQuery;
+    }
     loadList();
     loadCategories();
   });
