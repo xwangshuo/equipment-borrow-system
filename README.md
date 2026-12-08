@@ -168,3 +168,7 @@ pnpm dev
 - 课程用的一键运行包（约 1 GB，内置 JRE/MySQL/Redis/Nginx）体积超出 Git 仓库限制，未随仓库分发，需要时另行索取。
 - 演示数据中的姓名、学号等均为课程演示用途。
 - SQL 脚本中模型（OpenAI / DeepSeek / 智谱）的 API Key 已替换为 `YOUR_API_KEY_HERE`；要用真实 AI 回答，请在后端「AI 能力 → 模型配置」里填自己的 Key。
+
+## 提交与分支规范
+
+提交信息统一用 `类型(范围): 说明`（`feat` 新功能、`fix` 修复、`docs` 文档、`chore` 杂务），分支按 `main`（稳定可交付）/ `dev`（集成）/ `feat|fix|docs/xxx`（任务分支）管理，版本用 `vX.Y.Z` 标签。详见 [提交规范.md](提交规范.md)。
