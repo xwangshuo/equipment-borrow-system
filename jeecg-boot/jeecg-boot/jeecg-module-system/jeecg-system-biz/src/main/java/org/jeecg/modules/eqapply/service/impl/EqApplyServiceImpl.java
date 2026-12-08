@@ -20,6 +20,8 @@ import org.jeecg.common.exception.JeecgBootException;
 import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.modules.eqapply.entity.EqApply;
 import org.jeecg.modules.eqapply.entity.EqRoleRule;
+import org.jeecg.modules.eqcommon.constant.EqApplyStatus;
+import org.jeecg.modules.eqcommon.rule.EqBizRules;
 import org.jeecg.modules.eqapply.mapper.EqApplyMapper;
 import org.jeecg.modules.eqapply.mapper.EqRoleRuleMapper;
 import org.jeecg.modules.eqapply.service.IEqApplyService;
@@ -56,14 +58,14 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> implements IEqApplyService {
 
-    private static final String PENDING = "0";
-    private static final String APPROVED = "1";
-    private static final String REJECTED = "2";
-    private static final String LENT = "3";
-    private static final String RETURNED = "4";
-    private static final String OVERDUE = "5";
-    private static final String SECOND = "6";
-    private static final String CANCELED = "7";
+    private static final String PENDING = EqApplyStatus.PENDING;
+    private static final String APPROVED = EqApplyStatus.APPROVED;
+    private static final String REJECTED = EqApplyStatus.REJECTED;
+    private static final String LENT = EqApplyStatus.LENT;
+    private static final String RETURNED = EqApplyStatus.RETURNED;
+    private static final String OVERDUE = EqApplyStatus.OVERDUE;
+    private static final String SECOND = EqApplyStatus.SECOND;
+    private static final String CANCELED = EqApplyStatus.CANCELED;
 
     private static final long DAY = 24L * 60 * 60 * 1000;
     private static final long START_TOLERANCE_MS = 2L * 60 * 1000;
@@ -437,6 +439,10 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         if (newEndTime == null || !newEndTime.after(apply.getEndTime())) {
             throw new JeecgBootException("续借后的结束时间必须晚于原结束时间");
         }
+        // 角色规则二次校验：临时借用人等角色不允许续借，不能只靠按钮权限位拦截
+        if (!renewAllowed(apply.getApplicantId())) {
+            throw new JeecgBootException("当前借用角色不允许续借，请按期归还后重新提交申请");
+        }
         long totalDays = daysBetween(apply.getStartTime(), newEndTime);
         int maxDays = maxDaysFor(apply.getApplicantId());
         if (totalDays > maxDays) {
@@ -518,18 +524,9 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
     }
 
     @Override
-    public Map<String, Integer> statusCount(String createBy, String applicantId) {
+    public Map<String, Integer> statusCount(String createBy, String applicantId, String orgPrefix) {
         QueryWrapper<EqApply> wrapper = new QueryWrapper<>();
-        if (createBy != null && !createBy.isEmpty()) {
-            // 与列表/详情同口径：本人提交或本人为申请人
-            String applicant = applicantId;
-            wrapper.and(w -> {
-                w.eq("create_by", createBy);
-                if (applicant != null && !applicant.isEmpty()) {
-                    w.or().eq("applicant_id", applicant);
-                }
-            });
-        }
+        applyScope(wrapper, createBy, applicantId, orgPrefix);
         wrapper.select("status", "COUNT(*) AS cnt").groupBy("status");
         List<Map<String, Object>> rows = this.listMaps(wrapper);
         Map<String, Integer> result = new LinkedHashMap<>();
@@ -682,7 +679,7 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
     }
 
     @Override
-    public List<EqApply> listDueSoon(int hours, int limit, String createBy, String applicantId) {
+    public List<EqApply> listDueSoon(int hours, int limit, String createBy, String applicantId, String orgPrefix) {
         int safeHours = hours <= 0 ? 24 : Math.min(hours, 240);
         int safeLimit = limit <= 0 ? 5 : Math.min(limit, 50);
         Date now = new Date();
@@ -693,12 +690,27 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
                 .le("end_time", deadline)
                 .orderByAsc("end_time")
                 .last("limit " + safeLimit);
-        // 与列表数据范围一致：非全量账号只能看到本人提交或本人为申请人的单
-        if (createBy != null && !createBy.isEmpty()) {
-            String applicantKey = applicantId == null || applicantId.isEmpty() ? createBy : applicantId;
-            qw.and(w -> w.eq("create_by", createBy).or().eq("applicant_id", applicantKey));
-        }
+        // 与列表数据范围一致
+        applyScope(qw, createBy, applicantId, orgPrefix);
         return this.list(qw);
+    }
+
+    /**
+     * 统一的申请数据范围过滤：
+     * createBy 为空 → 全校；orgPrefix 非空 → 本院系（含下级）；orgPrefix 为空串 → 仅本人。
+     * 本人口径同时认 create_by 与 applicant_id，兼容历史数据。
+     */
+    private void applyScope(QueryWrapper<EqApply> wrapper, String createBy, String applicantId, String orgPrefix) {
+        if (createBy == null || createBy.isEmpty()) {
+            return;
+        }
+        String applicant = applicantId == null || applicantId.isEmpty() ? createBy : applicantId;
+        if (orgPrefix != null && !orgPrefix.isEmpty()) {
+            wrapper.and(w -> w.likeRight("sys_org_code", orgPrefix)
+                    .or().eq("create_by", createBy).or().eq("applicant_id", applicant));
+        } else {
+            wrapper.and(w -> w.eq("create_by", createBy).or().eq("applicant_id", applicant));
+        }
     }
 
     /**
@@ -802,6 +814,19 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         return false;
     }
 
+    /**
+     * 是否允许续借：多角色时任一角色允许即可续借；未匹配到角色规则时不额外限制
+     * （续借按钮本身还受 eqapply:eq_apply:renew 权限位控制）。
+     */
+    private boolean renewAllowed(String userId) {
+        List<EqRoleRule> rules = rulesOf(userId);
+        if (rules.isEmpty()) {
+            return true;
+        }
+        List<Integer> flags = rules.stream().map(EqRoleRule::getAllowRenew).collect(Collectors.toList());
+        return EqBizRules.renewAllowed(flags);
+    }
+
     /** 天数统一向上取整，避免提交与审批口径不一致 */
     private long daysBetween(Date from, Date to) {
         return (long) Math.ceil((to.getTime() - from.getTime()) / (double) DAY);
@@ -844,7 +869,8 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
     }
 
     /** 一级审批人与当前用户是否同一人：优先用 ID，历史数据回退到姓名 */
-    private boolean isSameAsFirstApprover(EqApply apply, LoginUser user) {        if (apply.getFirstApproverId() != null) {
+    private boolean isSameAsFirstApprover(EqApply apply, LoginUser user) {
+        if (apply.getFirstApproverId() != null) {
             return apply.getFirstApproverId().equals(user.getId());
         }
         return apply.getApprover() != null && apply.getApprover().equals(user.getRealname());

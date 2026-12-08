@@ -1158,6 +1158,7 @@ CREATE TABLE `eq_role_rule` (
   `max_days` int NOT NULL DEFAULT '365' COMMENT '单次借用最长天数',
   `need_dept_approval` tinyint NOT NULL DEFAULT '0' COMMENT '是否强制二级审批',
   `need_guarantor` tinyint NOT NULL DEFAULT '0' COMMENT '是否需要校内担保人',
+  `allow_renew` tinyint NOT NULL DEFAULT '1' COMMENT '是否允许续借：1允许 0不允许',
   `remark` varchar(255) DEFAULT NULL COMMENT '说明',
   PRIMARY KEY (`role_code`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='设备借用角色业务规则';
@@ -1169,7 +1170,7 @@ CREATE TABLE `eq_role_rule` (
 
 LOCK TABLES `eq_role_rule` WRITE;
 /*!40000 ALTER TABLE `eq_role_rule` DISABLE KEYS */;
-INSERT INTO `eq_role_rule` VALUES ('eq_external',3,1,1,'校外人员/校友统一按 3 天、院系二级审批、校内担保执行'),('eq_graduate',7,0,0,'研究生单次不超过 7 天'),('eq_guest',3,0,0,'临时人员不超过 3 天，不可续借'),('eq_researcher',30,1,0,'科研人员高价值设备强制二级审批'),('eq_student',3,0,0,'本科生单次不超过 3 天'),('eq_teacher_applicant',30,0,0,'教师个人借用不超过 30 天');
+INSERT INTO `eq_role_rule` (`role_code`,`max_days`,`need_dept_approval`,`need_guarantor`,`allow_renew`,`remark`) VALUES ('eq_external',3,1,1,1,'校外人员/校友统一按 3 天、院系二级审批、校内担保执行'),('eq_graduate',7,0,0,1,'研究生单次不超过 7 天'),('eq_guest',3,0,0,0,'临时人员不超过 3 天，不可续借'),('eq_researcher',30,1,0,1,'科研人员高价值设备强制二级审批'),('eq_student',3,0,0,1,'本科生单次不超过 3 天'),('eq_teacher_applicant',30,0,0,1,'教师个人借用不超过 30 天');
 /*!40000 ALTER TABLE `eq_role_rule` ENABLE KEYS */;
 UNLOCK TABLES;
 
@@ -5786,3 +5787,14 @@ UNLOCK TABLES;
 /*!40111 SET SQL_NOTES=@OLD_SQL_NOTES */;
 
 -- Dump completed on 2026-12-08 15:33:18
+
+-- =============================================================
+-- 2026-12-08 交付安全收口（追加在初始化末尾）
+-- 系统管理员 / 设备管理员 / 审计员改为独立强口令，避免 admin/123456 直接登录后台。
+-- 其余 19 个演示账号保留 123456，仅限本地演示；正式部署请全部重置。
+-- 口令见 01-一键运行/管理员口令.md
+-- =============================================================
+UPDATE `sys_user` SET `password` = '25714162723d92b4' WHERE `username` = 'admin';
+UPDATE `sys_user` SET `password` = 'f39607123da8d9b1' WHERE `username` = 'eqsys';
+UPDATE `sys_user` SET `password` = '942bc35d758efe80' WHERE `username` = 'eqadmin';
+UPDATE `sys_user` SET `password` = '4a2c343510927c86' WHERE `username` = 'eqaudit';

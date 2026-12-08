@@ -14,6 +14,7 @@ import org.jeecg.common.exception.JeecgBootException;
 import org.jeecg.common.system.query.QueryGenerator;
 import org.jeecg.common.util.oConvertUtils;
 import org.jeecg.modules.eqapply.service.IEqApplyService;
+import org.jeecg.modules.eqcommon.constant.EqEquipmentStatus;
 import org.jeecg.modules.eqequipment.entity.EqEquipment;
 import org.jeecg.modules.eqequipment.service.IEqEquipmentService;
 
@@ -95,6 +96,17 @@ public class EqEquipmentController extends JeecgController<EqEquipment, IEqEquip
 		if (eqEquipment.getTotalNum() == null || eqEquipment.getTotalNum() <= 0) {
 			return Result.error("总数量必须大于 0");
 		}
+		String code = eqEquipment.getEquipmentCode().trim();
+		if (code.isEmpty()) {
+			return Result.error("请填写设备编号");
+		}
+		// 台账编号是设备唯一标识：与导入路径保持同一口径，新增前必须查重，
+		// 否则同编号多台账会让借用、维修记录挂到错误设备上。
+		long sameCode = eqEquipmentService.count(new QueryWrapper<EqEquipment>().eq("equipment_code", code));
+		if (sameCode > 0) {
+			return Result.error("设备编号 " + code + " 已存在，请使用唯一编号");
+		}
+		eqEquipment.setEquipmentCode(code);
 		String status = normalizeStatus(eqEquipment.getStatus());
 		eqEquipment.setId(null);
 		eqEquipment.setStatus(status);
@@ -133,6 +145,20 @@ public class EqEquipmentController extends JeecgController<EqEquipment, IEqEquip
 		int onLoan = eqApplyService.countOnLoan(eqEquipment.getId());
 		if (total < onLoan) {
 			return Result.error("总数量不能小于当前在借数量 " + onLoan + " 台");
+		}
+		if (!oConvertUtils.isEmpty(eqEquipment.getEquipmentCode())) {
+			String code = eqEquipment.getEquipmentCode().trim();
+			if (code.isEmpty()) {
+				return Result.error("请填写设备编号");
+			}
+			if (!code.equals(db.getEquipmentCode())) {
+				long sameCode = eqEquipmentService.count(new QueryWrapper<EqEquipment>()
+						.eq("equipment_code", code).ne("id", db.getId()));
+				if (sameCode > 0) {
+					return Result.error("设备编号 " + code + " 已被其他台账占用");
+				}
+			}
+			eqEquipment.setEquipmentCode(code);
 		}
 		String status = eqEquipment.getStatus() == null ? db.getStatus() : normalizeStatus(eqEquipment.getStatus());
 		eqEquipment.setTotalNum(total);
@@ -268,7 +294,7 @@ public class EqEquipmentController extends JeecgController<EqEquipment, IEqEquip
 			return "1";
 		}
 		String value = status.trim();
-		if ("1".equals(value) || "2".equals(value) || "3".equals(value) || "4".equals(value)) {
+		if (EqEquipmentStatus.isValid(value)) {
 			return value;
 		}
 		log.warn("[设备台账] 非法设备状态 {}，已按正常处理", status);
