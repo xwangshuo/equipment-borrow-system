@@ -1,6 +1,5 @@
 package org.jeecg.modules.eqbooking.service.impl;
 
-import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.ZoneId;
@@ -15,6 +14,8 @@ import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.modules.eqbooking.entity.EqBooking;
 import org.jeecg.modules.eqbooking.mapper.EqBookingMapper;
 import org.jeecg.modules.eqbooking.service.IEqBookingService;
+import org.jeecg.modules.eqcommon.constant.EqBookingStatus;
+import org.jeecg.modules.eqcommon.rule.EqBizRules;
 import org.jeecg.modules.eqroom.entity.EqRoom;
 import org.jeecg.modules.eqroom.mapper.EqRoomMapper;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,13 +43,13 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 public class EqBookingServiceImpl extends ServiceImpl<EqBookingMapper, EqBooking> implements IEqBookingService {
 
-    private static final String PENDING = "0";
-    private static final String APPROVED = "1";
-    private static final String REJECTED = "2";
-    private static final String IN_USE = "3";
-    private static final String FINISHED = "4";
-    private static final String CANCELED = "5";
-    private static final String NO_SHOW = "6";
+    private static final String PENDING = EqBookingStatus.PENDING;
+    private static final String APPROVED = EqBookingStatus.APPROVED;
+    private static final String REJECTED = EqBookingStatus.REJECTED;
+    private static final String IN_USE = EqBookingStatus.IN_USE;
+    private static final String FINISHED = EqBookingStatus.FINISHED;
+    private static final String CANCELED = EqBookingStatus.CANCELED;
+    private static final String NO_SHOW = EqBookingStatus.NO_SHOW;
 
     private static final DateTimeFormatter NO_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
     private static final int MAX_HOURS = 12;
@@ -81,8 +82,8 @@ public class EqBookingServiceImpl extends ServiceImpl<EqBookingMapper, EqBooking
         if (!startDate.equals(endDate)) {
             throw new JeecgBootException("场地预约不支持跨天，请拆分为两条预约");
         }
-        long hours = Duration.between(start.toInstant(), end.toInstant()).toHours();
-        if (hours > MAX_HOURS) {
+        // 用毫秒精确判断而不是 toHours()：toHours 会截断零头，12 小时 30 分会被当成 12 小时放过
+        if (!EqBizRules.withinHours(start, end, MAX_HOURS)) {
             throw new JeecgBootException("单次预约不得超过 " + MAX_HOURS + " 小时");
         }
         if (start.getTime() < System.currentTimeMillis() - 5L * 60 * 1000) {

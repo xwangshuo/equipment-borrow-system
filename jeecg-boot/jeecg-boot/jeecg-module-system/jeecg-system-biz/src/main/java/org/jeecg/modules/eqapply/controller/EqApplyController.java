@@ -16,6 +16,7 @@ import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.common.util.oConvertUtils;
 import org.jeecg.modules.eqapply.entity.EqApply;
 import org.jeecg.modules.eqapply.service.IEqApplyService;
+import org.jeecg.modules.eqcommon.constant.EqApplyStatus;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -47,23 +48,53 @@ public class EqApplyController extends JeecgController<EqApply, IEqApplyService>
 	@Autowired
 	private IEqApplyService eqApplyService;
 
+	/**
+	 * 数据范围三档：
+	 * ALL  全校——管理/审计/导出、二级审批（院系负责人、设备处、校领导）；
+	 * DEPT 本院系——一级审批（指导教师、实验室负责人）与借还经办（保管员、实验室负责人）；
+	 * SELF 仅本人——普通借用人。
+	 * 本院系按 org_code 前两级（6 位）近似，精确到实验室需要给设备补归属字段，列入已知限制。
+	 */
+	private static final int SCOPE_ALL = 0;
+	private static final int SCOPE_DEPT = 1;
+	private static final int SCOPE_SELF = 2;
+	private static final int DEPT_PREFIX_LENGTH = 6;
+
 	private LoginUser currentUser() {
 		return (LoginUser) SecurityUtils.getSubject().getPrincipal();
 	}
 
-	/**
-	 * 列表、详情、状态统计共用的数据范围：
-	 * 审批、借还经办、导出、全量查看角色看全部，其余账号只看本人提交的申请。
-	 */
-	private boolean canSeeAll() {
+	private int dataScope() {
 		Subject subject = SecurityUtils.getSubject();
-		return subject.isPermitted("eqapply:eq_apply:approve")
-				|| subject.isPermitted("eqapply:eq_apply:approve2")
-				|| subject.isPermitted("eqapply:eq_apply:approveSpecial")
-				|| subject.isPermitted("eqapply:eq_apply:lend")
-				|| subject.isPermitted("eqapply:eq_apply:returnBack")
+		if (subject.isPermitted("eqapply:eq_apply:manageAll")
 				|| subject.isPermitted("eqapply:eq_apply:exportXls")
-				|| subject.isPermitted("eqapply:eq_apply:manageAll");
+				|| subject.isPermitted("eqapply:eq_apply:approve2")
+				|| subject.isPermitted("eqapply:eq_apply:approveSpecial")) {
+			return SCOPE_ALL;
+		}
+		if (subject.isPermitted("eqapply:eq_apply:approve")
+				|| subject.isPermitted("eqapply:eq_apply:remark")
+				|| subject.isPermitted("eqapply:eq_apply:lend")
+				|| subject.isPermitted("eqapply:eq_apply:returnBack")) {
+			return SCOPE_DEPT;
+		}
+		return SCOPE_SELF;
+	}
+
+	/** 本院系编码前缀：org_code 每 3 位一级，取前 6 位即学院/校级部门；不足 6 位按原值 */
+	private String deptPrefix() {
+		LoginUser user = currentUser();
+		String org = user == null ? null : user.getOrgCode();
+		if (org == null || org.isEmpty()) {
+			return null;
+		}
+		return org.length() <= DEPT_PREFIX_LENGTH ? org : org.substring(0, DEPT_PREFIX_LENGTH);
+	}
+
+	/** 申请单是否落在登录人所在院系 */
+	private boolean inDept(EqApply apply) {
+		String prefix = deptPrefix();
+		return prefix != null && apply.getSysOrgCode() != null && apply.getSysOrgCode().startsWith(prefix);
 	}
 
 	/**
@@ -96,11 +127,21 @@ public class EqApplyController extends JeecgController<EqApply, IEqApplyService>
 		if (oConvertUtils.isNotEmpty(equipmentKeyword)) {
 			queryWrapper.like("equipment_name", equipmentKeyword.trim());
 		}
-		if (!canSeeAll()) {
+		int scope = dataScope();
+		String username = loginUser.getUsername();
+		String userId = loginUser.getId();
+		if (scope == SCOPE_SELF) {
 			// 与详情 isOwner 口径一致：本人提交（create_by）或本人为申请人（applicant_id）
-			String username = loginUser.getUsername();
-			String userId = loginUser.getId();
 			queryWrapper.and(w -> w.eq("create_by", username).or().eq("applicant_id", userId));
+		} else if (scope == SCOPE_DEPT) {
+			String prefix = deptPrefix();
+			if (prefix == null) {
+				queryWrapper.and(w -> w.eq("create_by", username).or().eq("applicant_id", userId));
+			} else {
+				// 本院系（含下级实验室）的申请；本人提交的单即使 org_code 为空也始终可见
+				queryWrapper.and(w -> w.likeRight("sys_org_code", prefix)
+						.or().eq("create_by", username).or().eq("applicant_id", userId));
+			}
 		}
 		queryWrapper.orderByDesc("create_time");
 		Page<EqApply> page = new Page<EqApply>(pageNo, pageSize);
@@ -118,9 +159,11 @@ public class EqApplyController extends JeecgController<EqApply, IEqApplyService>
 		if (loginUser == null) {
 			return Result.error("未登录或登录已过期");
 		}
-		String createBy = canSeeAll() ? null : loginUser.getUsername();
-		String applicantId = canSeeAll() ? null : loginUser.getId();
-		return Result.OK(eqApplyService.statusCount(createBy, applicantId));
+		int scope = dataScope();
+		String createBy = scope == SCOPE_ALL ? null : loginUser.getUsername();
+		String applicantId = scope == SCOPE_ALL ? null : loginUser.getId();
+		String orgPrefix = scope == SCOPE_DEPT ? deptPrefix() : (scope == SCOPE_ALL ? null : "");
+		return Result.OK(eqApplyService.statusCount(createBy, applicantId, orgPrefix));
 	}
 
 	/**
@@ -136,9 +179,12 @@ public class EqApplyController extends JeecgController<EqApply, IEqApplyService>
 		if (loginUser == null) {
 			return Result.error("未登录或登录已过期");
 		}
-		String createBy = canSeeAll() ? null : loginUser.getUsername();
-		String applicantId = canSeeAll() ? null : loginUser.getId();
-		return Result.OK(eqApplyService.listDueSoon(hours == null ? 24 : hours, limit == null ? 5 : limit, createBy, applicantId));
+		int scope = dataScope();
+		String createBy = scope == SCOPE_ALL ? null : loginUser.getUsername();
+		String applicantId = scope == SCOPE_ALL ? null : loginUser.getId();
+		String orgPrefix = scope == SCOPE_DEPT ? deptPrefix() : (scope == SCOPE_ALL ? null : "");
+		return Result.OK(eqApplyService.listDueSoon(hours == null ? 24 : hours, limit == null ? 5 : limit,
+				createBy, applicantId, orgPrefix));
 	}
 
 	/**
@@ -372,7 +418,9 @@ public class EqApplyController extends JeecgController<EqApply, IEqApplyService>
 		if (apply == null) {
 			return Result.error("申请单不存在");
 		}
-		if (!"0".equals(apply.getStatus()) && !"2".equals(apply.getStatus()) && !"7".equals(apply.getStatus())) {
+		if (!EqApplyStatus.PENDING.equals(apply.getStatus())
+				&& !EqApplyStatus.REJECTED.equals(apply.getStatus())
+				&& !EqApplyStatus.CANCELED.equals(apply.getStatus())) {
 			return Result.error("只能删除待审批、已驳回或已取消的申请");
 		}
 		if (!canDelete(apply)) {
@@ -396,7 +444,9 @@ public class EqApplyController extends JeecgController<EqApply, IEqApplyService>
 		}
 		List<EqApply> applyList = eqApplyService.listByIds(idList);
 		for (EqApply apply : applyList) {
-			if (!"0".equals(apply.getStatus()) && !"2".equals(apply.getStatus()) && !"7".equals(apply.getStatus())) {
+			if (!EqApplyStatus.PENDING.equals(apply.getStatus())
+					&& !EqApplyStatus.REJECTED.equals(apply.getStatus())
+					&& !EqApplyStatus.CANCELED.equals(apply.getStatus())) {
 				return Result.error("存在已通过、已借出或已归还的申请，不能批量删除");
 			}
 			if (!canDelete(apply)) {
@@ -421,7 +471,11 @@ public class EqApplyController extends JeecgController<EqApply, IEqApplyService>
 		if (loginUser == null) {
 			return Result.error("未登录或登录已过期");
 		}
-		if (!canSeeAll() && !isOwner(eqApply, loginUser)) {
+		int scope = dataScope();
+		boolean allowed = scope == SCOPE_ALL
+				|| isOwner(eqApply, loginUser)
+				|| (scope == SCOPE_DEPT && inDept(eqApply));
+		if (!allowed) {
 			return Result.error("无权查看该申请");
 		}
 		return Result.OK(eqApply);

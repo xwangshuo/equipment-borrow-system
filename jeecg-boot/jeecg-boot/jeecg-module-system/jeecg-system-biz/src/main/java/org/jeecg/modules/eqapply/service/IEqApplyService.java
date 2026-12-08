@@ -59,12 +59,13 @@ public interface IEqApplyService extends IService<EqApply> {
 
     /**
      * 即将到期列表（已借出、结束时间在 hours 小时内），按结束时间升序。
-     * createBy / applicantId 为空表示看全量，与列表数据范围口径一致。
+     * createBy / applicantId 为空表示看全量；orgPrefix 为院系编码前缀（本院系范围），
+     * 空字符串表示仅本人。三者与列表数据范围口径一致。
      */
-    List<EqApply> listDueSoon(int hours, int limit, String createBy, String applicantId);
+    List<EqApply> listDueSoon(int hours, int limit, String createBy, String applicantId, String orgPrefix);
 
-    /** 按状态聚合数量；createBy/applicantId 为空表示看全量 */
-    Map<String, Integer> statusCount(String createBy, String applicantId);
+    /** 按状态聚合数量；createBy/applicantId 为空表示看全量，orgPrefix 规则同上 */
+    Map<String, Integer> statusCount(String createBy, String applicantId, String orgPrefix);
 
     /** 设备当前在借台数（已借出、已超期） */
     int countOnLoan(String equipmentId);

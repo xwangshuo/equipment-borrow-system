@@ -10,6 +10,7 @@ import org.jeecg.common.exception.JeecgBootException;
 import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.modules.eqconsumable.entity.EqConsumable;
 import org.jeecg.modules.eqconsumable.mapper.EqConsumableMapper;
+import org.jeecg.modules.eqcommon.constant.EqConsumeStatus;
 import org.jeecg.modules.eqconsumerecord.entity.EqConsumeRecord;
 import org.jeecg.modules.eqconsumerecord.mapper.EqConsumeRecordMapper;
 import org.jeecg.modules.eqconsumerecord.service.IEqConsumeRecordService;
@@ -35,10 +36,10 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 public class EqConsumeRecordServiceImpl extends ServiceImpl<EqConsumeRecordMapper, EqConsumeRecord> implements IEqConsumeRecordService {
 
-    private static final String PENDING = "0";
-    private static final String ISSUED = "1";
-    private static final String REJECTED = "2";
-    private static final String RETURNED = "3";
+    private static final String PENDING = EqConsumeStatus.PENDING;
+    private static final String ISSUED = EqConsumeStatus.ISSUED;
+    private static final String REJECTED = EqConsumeStatus.REJECTED;
+    private static final String RETURNED = EqConsumeStatus.RETURNED;
     private static final DateTimeFormatter NO_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
     @Autowired
@@ -99,17 +100,17 @@ public class EqConsumeRecordServiceImpl extends ServiceImpl<EqConsumeRecordMappe
         if (locked == null) {
             throw new JeecgBootException("耗材不存在或已删除");
         }
+        Date now = new Date();
+        // 先对单据做 0→1 的条件更新，再扣库存：并发/重复点击只有一个请求能改状态，
+        // 其余请求更新 0 行后整体回滚，不会重复扣减同一张领用单。
+        int cas = baseMapper.casIssue(id, user.getRealname(), now, user.getUsername(), now);
+        if (cas == 0) {
+            throw new JeecgBootException("单据状态已变更，请刷新后重试");
+        }
         int updated = consumableMapper.deductStock(db.getConsumableId(), db.getNum());
         if (updated == 0) {
             throw new JeecgBootException("库存不足，发放失败");
         }
-        Date now = new Date();
-        db.setStatus(ISSUED);
-        db.setIssuer(user.getRealname());
-        db.setIssueTime(now);
-        db.setUpdateBy(user.getUsername());
-        db.setUpdateTime(now);
-        this.updateById(db);
     }
 
     @Override
@@ -120,12 +121,12 @@ public class EqConsumeRecordServiceImpl extends ServiceImpl<EqConsumeRecordMappe
         if (!PENDING.equals(db.getStatus())) {
             throw new JeecgBootException("只有待发放的领用单可以驳回");
         }
-        db.setStatus(REJECTED);
-        db.setRemark(remark == null ? "" : remark);
-        db.setIssuer(user.getRealname());
-        db.setUpdateBy(user.getUsername());
-        db.setUpdateTime(new Date());
-        this.updateById(db);
+        Date now = new Date();
+        int cas = baseMapper.casReject(id, user.getRealname(), remark == null ? "" : remark,
+                user.getUsername(), now);
+        if (cas == 0) {
+            throw new JeecgBootException("单据状态已变更，请刷新后重试");
+        }
     }
 
     @Override
@@ -136,11 +137,13 @@ public class EqConsumeRecordServiceImpl extends ServiceImpl<EqConsumeRecordMappe
         if (!ISSUED.equals(db.getStatus())) {
             throw new JeecgBootException("只有已发放的领用单可以退回");
         }
+        Date now = new Date();
+        // 先 CAS 改状态（1→3）再回补库存，重复提交时只有一个请求能回补
+        int cas = baseMapper.casReturn(id, user.getUsername(), now);
+        if (cas == 0) {
+            throw new JeecgBootException("单据状态已变更，请刷新后重试");
+        }
         consumableMapper.restoreStock(db.getConsumableId(), db.getNum());
-        db.setStatus(RETURNED);
-        db.setUpdateBy(user.getUsername());
-        db.setUpdateTime(new Date());
-        this.updateById(db);
     }
 
     @Override

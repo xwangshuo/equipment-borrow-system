@@ -15,6 +15,7 @@ import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.common.util.oConvertUtils;
 import org.jeecg.modules.eqconsumable.entity.EqConsumable;
 import org.jeecg.modules.eqconsumable.service.IEqConsumableService;
+import org.jeecg.modules.eqcommon.constant.EqConsumeStatus;
 import org.jeecg.modules.eqconsumerecord.entity.EqConsumeRecord;
 import org.jeecg.modules.eqconsumerecord.service.IEqConsumeRecordService;
 
@@ -59,6 +60,23 @@ public class EqConsumeRecordController extends JeecgController<EqConsumeRecord, 
         return subject.isPermitted("eqconsume:eq_consume_record:issue")
                 || subject.isPermitted("eqconsume:eq_consume_record:manageAll")
                 || subject.isPermitted("eqconsume:eq_consume_record:exportXls");
+    }
+
+    /** 是否本人提交：优先 applicant_id，历史数据回退 create_by */
+    private boolean isOwner(EqConsumeRecord record, LoginUser loginUser) {
+        if (record == null || loginUser == null) {
+            return false;
+        }
+        if (record.getApplicantId() != null) {
+            return record.getApplicantId().equals(loginUser.getId());
+        }
+        return record.getCreateBy() != null && record.getCreateBy().equals(loginUser.getUsername());
+    }
+
+    /** 删除归属：manageAll 可删全部，其他人只能删本人的单 */
+    private boolean canDelete(EqConsumeRecord record) {
+        return SecurityUtils.getSubject().isPermitted("eqconsume:eq_consume_record:manageAll")
+                || isOwner(record, currentUser());
     }
 
     @Operation(summary = "eq_consume_record-分页列表查询")
@@ -190,8 +208,12 @@ public class EqConsumeRecordController extends JeecgController<EqConsumeRecord, 
         if (record == null) {
             return Result.error("领用单不存在");
         }
-        if (!"2".equals(record.getStatus()) && !"3".equals(record.getStatus())) {
+        if (!EqConsumeStatus.REJECTED.equals(record.getStatus())
+                && !EqConsumeStatus.RETURNED.equals(record.getStatus())) {
             return Result.error("只能删除已驳回或已退回的领用单");
+        }
+        if (!canDelete(record)) {
+            return Result.error("只能删除本人提交的领用单");
         }
         eqConsumeRecordService.removeById(id);
         return Result.OK("删除成功!");
@@ -208,8 +230,12 @@ public class EqConsumeRecordController extends JeecgController<EqConsumeRecord, 
         }
         for (String id : idList) {
             EqConsumeRecord record = eqConsumeRecordService.getById(id);
-            if (record != null && !"2".equals(record.getStatus()) && !"3".equals(record.getStatus())) {
+            if (record != null && !EqConsumeStatus.REJECTED.equals(record.getStatus())
+                    && !EqConsumeStatus.RETURNED.equals(record.getStatus())) {
                 return Result.error("存在未结束的领用单，不能批量删除（" + record.getRecordNo() + "）");
+            }
+            if (record != null && !canDelete(record)) {
+                return Result.error("只能删除本人提交的领用单（" + record.getRecordNo() + "）");
             }
         }
         eqConsumeRecordService.removeByIds(idList);
@@ -222,6 +248,13 @@ public class EqConsumeRecordController extends JeecgController<EqConsumeRecord, 
         EqConsumeRecord eqConsumeRecord = eqConsumeRecordService.getById(id);
         if (eqConsumeRecord == null) {
             return Result.error("未找到对应数据");
+        }
+        LoginUser loginUser = currentUser();
+        if (loginUser == null) {
+            return Result.error("未登录或登录已过期");
+        }
+        if (!canSeeAll() && !isOwner(eqConsumeRecord, loginUser)) {
+            return Result.error("无权查看该领用单");
         }
         return Result.OK(eqConsumeRecord);
     }
