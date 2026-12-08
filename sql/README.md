@@ -1,0 +1,38 @@
+# SQL 使用说明
+
+## 只需要执行一个文件
+
+```
+jeecg-boot-init.sql
+```
+
+这是一份完整快照（mysqldump，150 张表 + 全部演示数据），导入后系统即可直接使用。
+
+```powershell
+mysql -h127.0.0.1 -P3306 -uroot -proot -e "CREATE DATABASE `jeecg-boot` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;"
+mysql -h127.0.0.1 -P3306 -uroot -proot --default-character-set=utf8mb4 jeecg-boot < jeecg-boot-init.sql
+```
+
+导入后应有的数据量（发布前实测）：
+
+| 项目 | 数量 |
+|---|---|
+| 表 | 150 |
+| 账号 sys_user | 23 |
+| 角色 sys_role | 21 |
+| 菜单/按钮权限 sys_permission | 751 |
+| 角色授权 sys_role_permission | 934 |
+| 设备分类 eq_category | 6 |
+| 设备 eq_equipment | 12 |
+| 借用申请 eq_apply | 15 |
+| 借还流水 eq_record | 8 |
+| 维修单 eq_repair | 4 |
+| 通知 eq_notice | 8 |
+
+## 其余脚本是什么
+
+按日期命名的脚本（`20261206_*`、`20261207_*`、`角色权限初始化.sql`、`dept_rebuild_20261207.sql`、`设备大厅菜单与图片_20261207.sql` 等）是开发过程中逐个功能上线时的增量改动，**内容已经全部包含在全量脚本里**，属于变更留痕，新环境不需要重复执行。
+
+`backup_before_*.sql` 是改动前的库备份，仅用于回溯，不要导入新库。
+
+`设备借用系统建表.sql` 是 `eq_*` 七张业务表的建表语句，供查阅表结构，全量脚本里已包含。
