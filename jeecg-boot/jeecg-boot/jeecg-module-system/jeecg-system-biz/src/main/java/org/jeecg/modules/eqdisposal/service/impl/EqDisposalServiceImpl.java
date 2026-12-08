@@ -7,6 +7,8 @@ import java.util.concurrent.ThreadLocalRandom;
 import org.jeecg.common.exception.JeecgBootException;
 import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.modules.eqapply.service.IEqApplyService;
+import org.jeecg.modules.eqcommon.constant.EqDisposalStatus;
+import org.jeecg.modules.eqcommon.rule.EqBizRules;
 import org.jeecg.modules.eqdisposal.entity.EqDisposal;
 import org.jeecg.modules.eqdisposal.mapper.EqDisposalMapper;
 import org.jeecg.modules.eqdisposal.service.IEqDisposalService;
@@ -33,10 +35,10 @@ import lombok.extern.slf4j.Slf4j;
 @Service
 public class EqDisposalServiceImpl extends ServiceImpl<EqDisposalMapper, EqDisposal> implements IEqDisposalService {
 
-    private static final String PENDING = "0";
-    private static final String APPROVED = "1";
-    private static final String REJECTED = "2";
-    private static final String DISPOSED = "3";
+    private static final String PENDING = EqDisposalStatus.PENDING;
+    private static final String APPROVED = EqDisposalStatus.APPROVED;
+    private static final String REJECTED = EqDisposalStatus.REJECTED;
+    private static final String DISPOSED = EqDisposalStatus.DISPOSED;
     private static final DateTimeFormatter NO_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
     @Autowired
@@ -66,12 +68,16 @@ public class EqDisposalServiceImpl extends ServiceImpl<EqDisposalMapper, EqDispo
         if (num <= 0) {
             throw new JeecgBootException("报废数量必须大于 0");
         }
-        if (num > equipment.getTotalNum()) {
-            throw new JeecgBootException("报废数量超过设备总量 " + equipment.getTotalNum());
+        int total = equipment.getTotalNum() == null ? 0 : equipment.getTotalNum();
+        if (num > total) {
+            throw new JeecgBootException("报废数量超过设备总量 " + total);
         }
+        // 可处置数 = 总量 - 在借：报废只处理在库资产，不能用“整台报废”以外的规则绕过，
+        // 否则会出现“处置后总量 5 台、在借仍 8 台”的负库存口径。
         int onLoan = eqApplyService.countOnLoan(equipment.getId());
-        if (onLoan > 0 && num >= equipment.getTotalNum()) {
-            throw new JeecgBootException("该设备还有 " + onLoan + " 台在借，需全部归还后才能整台报废");
+        int disposable = EqBizRules.disposable(total, onLoan);
+        if (num > disposable) {
+            throw new JeecgBootException("该设备现有 " + onLoan + " 台在借，本次最多可报废 " + disposable + " 台");
         }
         disposal.setId(null);
         disposal.setDisposalNo(nextNo());
@@ -120,6 +126,19 @@ public class EqDisposalServiceImpl extends ServiceImpl<EqDisposalMapper, EqDispo
             throw new JeecgBootException("只有已批准的报废单可以处置");
         }
         int onLoan = eqApplyService.countOnLoan(db.getEquipmentId());
+        EqEquipment equipment = equipmentService.getById(db.getEquipmentId());
+        if (equipment == null) {
+            throw new JeecgBootException("设备不存在或已删除，报废无法完成");
+        }
+        int total = equipment.getTotalNum() == null ? 0 : equipment.getTotalNum();
+        int disposable = EqBizRules.disposable(total, onLoan);
+        if (db.getNum() == null || db.getNum() <= 0) {
+            throw new JeecgBootException("报废数量异常，请重新提交报废单");
+        }
+        // 处置前重新校验：提交后设备可能又被借出，不能沿用提交时的快照
+        if (db.getNum() > disposable) {
+            throw new JeecgBootException("当前在借 " + onLoan + " 台，最多可处置 " + disposable + " 台，请先催还后再处置");
+        }
         int updated = disposalMapper.deductTotal(db.getEquipmentId(), db.getNum(), onLoan);
         if (updated == 0) {
             throw new JeecgBootException("设备不存在，报废无法完成");

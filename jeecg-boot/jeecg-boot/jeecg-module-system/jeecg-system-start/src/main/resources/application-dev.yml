@@ -105,14 +105,12 @@ spring:
       - org.springframework.boot.autoconfigure.flyway.FlywayAutoConfiguration
   datasource:
     druid:
+      # 交付版本关闭 Druid 内置监控台：默认口令 admin/123456 属公开弱口令，且监控台会暴露 SQL 与连接信息。
+      # 需要临时排障时再改为 true，并把 loginPassword 改成环境变量注入的强口令。
       stat-view-servlet:
-        enabled: true
-        loginUsername: admin
-        # 默认弱口令，部署前务必修改
-        loginPassword: 123456
-        allow:
+        enabled: false
       web-stat-filter:
-        enabled: true
+        enabled: false
     dynamic:
       druid:
         # 连接池的配置信息
@@ -281,9 +279,9 @@ jeecg:
     # 是否允许同一账号多地同时登录 （为 true 时允许一起登录, 为 false 时新登录挤掉旧登录）
     is-concurrent: true
     # 登录是否启用验证码
-    enableLoginCaptcha: false
+    enableLoginCaptcha: true
     # 是否开启三级等保强密码校验（true 开启强密码模式，false 使用简单密码规则）
-    enableStrongPwd: false
+    enableStrongPwd: true
   # 签名密钥串(前后端要一致，正式发布请自行修改)
   signatureSecret: dd05f1c54d63749eda95f9fa6d49v442a
   #签名拦截接口

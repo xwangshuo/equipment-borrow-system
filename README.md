@@ -89,17 +89,19 @@ pnpm dev
 
 打开 <http://localhost:3100>，登录后默认进入平台首页 `/portal`（端口见 `.env` 的 `VITE_PORT`，接口经 `/jeecgboot` 代理到 `http://localhost:8080/jeecg-boot`）。
 
-## 六、演示账号（密码统一 `123456`）
+## 六、演示账号
+
+演示账号默认密码 `123456`，但**四个管理账号已改为独立强口令**，完整口令见交付包 `01-一键运行/管理员口令.md`：
 
 | 账号 | 角色 | 能做什么 |
 |---|---|---|
-| `admin` | 超级管理员 | 账号、角色、菜单、字典配置 |
+| `admin` | 超级管理员 | 账号、角色、菜单、字典配置（强口令） |
 | `eqstudent` | 学生 | 提交借用申请、场地预约，3 天上限，只看本人 |
 | `eqteacher` | 教师 | 一级审批，也可提交申请 |
 | `eqleader` | 院系负责人 | 二级审批、代录意见 |
 | `eqkeeper` | 保管员 | 登记借出与归还 |
 | `eqtech` / `eqdispatch` / `eqcheck` | 维修三权 | 处理 → 派单 → 验收互不越权 |
-| `eqaudit` | 审计员 | 各模块只读 + 导出 |
+| `eqaudit` | 审计员 | 各模块只读 + 导出（强口令） |
 
 完整 23 个账号见 [文档/角色与权限设计.md](文档/角色与权限设计.md) 第七节；演示路线见 [文档/答辩演示说明.md](文档/答辩演示说明.md)，平台架构见 [文档/实验室资源平台-门户与信息架构.md](文档/实验室资源平台-门户与信息架构.md)。
 
@@ -127,9 +129,25 @@ pnpm dev
 
 ## 已验证（发布前实测）
 
-- `sql/jeecg-boot-init.sql`（升级后重新导出）在 MySQL 8.0.36 全新库导入成功：159 张表、23 账号、815 条权限、1898 条授权、场地/耗材/资产/AI 演示数据齐全。
-- 后端 `mvn ... package` 从本仓库源码编译打包成功。
-- 前端 `pnpm install` + `pnpm build` 成功产出 `dist/`。
+- `sql/jeecg-boot-init.sql` 在 MySQL 8.0.36 全新库导入成功：159 张表、23 账号、815 条权限、1917 条授权，场地/耗材/资产/AI 演示数据齐全。
+- 后端 `mvn ... package` 从本仓库源码编译打包成功（2026-12-08 21:23，jar 383 MB）。
+- 前端 `pnpm install` + `pnpm build` 成功产出 `dist/`（2026-12-08 21:32，2189 个文件）。
+- 新增 11 条单元测试全部通过：
+  ```bash
+  mvn -pl jeecg-module-system/jeecg-system-biz -am test \
+      -DskipTests=false -Dtest=EqBizRulesTest,EqConsumeRecordServiceIssueTest,EqBookingServiceDurationTest,EqDisposalServiceDisposeTest \
+      -Dsurefire.failIfNoSpecifiedTests=false
+  ```
+  覆盖：12 小时精确比较、报废可处置数、续借权限、耗材发放 CAS、预约时长、报废数量。
+- 匿名访问业务接口返回 `401 token为空`（未登录不可读业务数据）。
+
+## 已知限制
+
+- 217 条手工测试用例尚未逐条执行，只有上述 11 条自动化用例有执行记录；答辩演示建议只承诺"借用审批—借出—归还—超期"主链路已跑通。
+- 设备台账与维修列表目前为全校只读，供应商按企业过滤为下一阶段。
+- 耗材发放与报废已补并发/数量校验，但未做压力测试。
+- 图片上传目录需按部署机路径调整，窄屏（<1280px）页面未专门适配。
+- 智能助手是规则引擎（关键词加权 + 实时查库 + FAQ），不调用大模型，详见 `文档/实验室资源平台-AI辅助能力说明.md`。
 
 ## 常见问题
 

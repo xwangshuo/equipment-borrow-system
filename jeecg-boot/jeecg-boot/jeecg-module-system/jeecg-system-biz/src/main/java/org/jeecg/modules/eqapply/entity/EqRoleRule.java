@@ -41,6 +41,10 @@ public class EqRoleRule implements Serializable {
     @Schema(description = "是否需要校内担保人")
     private java.lang.Integer needGuarantor;
 
+    /** 是否允许续借：1 允许，0 不允许（临时借用人、校外人员默认不允许） */
+    @Schema(description = "是否允许续借")
+    private java.lang.Integer allowRenew;
+
     /** 说明 */
     @Schema(description = "说明")
     private java.lang.String remark;
