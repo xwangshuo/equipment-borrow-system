@@ -29,7 +29,11 @@
 ## 二、克隆并导入数据库
 
 ```bash
+# GitHub（主仓）
 git clone https://github.com/xwangshuo/equipment-borrow-system.git
+# Gitee 镜像（国内访问更快，内容与主仓一致）
+git clone https://gitee.com/wangshuo207130/equipment-borrow-system.git
+
 cd equipment-borrow-system
 ```
 
