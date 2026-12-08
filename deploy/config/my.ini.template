@@ -1,0 +1,17 @@
+[mysqld]
+port={{MYSQL_PORT}}
+basedir={{ROOT}}/runtime/mysql
+datadir={{ROOT}}/data/mysql
+tmpdir={{ROOT}}/data/tmp
+character-set-server=utf8mb4
+collation-server=utf8mb4_general_ci
+default-authentication-plugin=mysql_native_password
+max_connections=200
+max_allowed_packet=64M
+innodb_redo_log_capacity=64M
+skip-log-bin
+log-error={{ROOT}}/logs/mysql-error.log
+
+[client]
+port={{MYSQL_PORT}}
+default-character-set=utf8mb4

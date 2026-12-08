@@ -1,0 +1,54 @@
+worker_processes 1;
+error_log {{ROOT}}/logs/nginx-error.log warn;
+pid {{ROOT}}/logs/nginx.pid;
+
+events {
+  worker_connections 1024;
+}
+
+http {
+  include {{ROOT}}/runtime/nginx/conf/mime.types;
+  default_type application/octet-stream;
+  sendfile on;
+  keepalive_timeout 65;
+  gzip on;
+  gzip_static on;
+  client_body_temp_path {{ROOT}}/runtime/nginx/temp/client_body_temp;
+  proxy_temp_path {{ROOT}}/runtime/nginx/temp/proxy_temp;
+  fastcgi_temp_path {{ROOT}}/runtime/nginx/temp/fastcgi_temp;
+  uwsgi_temp_path {{ROOT}}/runtime/nginx/temp/uwsgi_temp;
+  scgi_temp_path {{ROOT}}/runtime/nginx/temp/scgi_temp;
+
+  server {
+    listen {{WEB_PORT}};
+    server_name localhost;
+    root {{ROOT}}/web;
+    index index.html;
+    client_max_body_size 20m;
+
+    location /jeecgboot/ {
+      proxy_pass http://127.0.0.1:{{BACKEND_PORT}}/jeecg-boot/;
+      proxy_http_version 1.1;
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+      proxy_read_timeout 300s;
+      proxy_send_timeout 300s;
+    }
+
+    location /jeecg-boot/ {
+      proxy_pass http://127.0.0.1:{{BACKEND_PORT}}/jeecg-boot/;
+      proxy_http_version 1.1;
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_read_timeout 300s;
+    }
+
+    location / {
+      try_files $uri $uri/ /index.html;
+    }
+  }
+}

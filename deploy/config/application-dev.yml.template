@@ -1,0 +1,23 @@
+server:
+  port: {{BACKEND_PORT}}
+spring:
+  datasource:
+    dynamic:
+      datasource:
+        master:
+          url: jdbc:mysql://127.0.0.1:{{MYSQL_PORT}}/{{DB_NAME}}?characterEncoding=UTF-8&useUnicode=true&useSSL=false&tinyInt1isBit=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+          username: root
+          password: "{{MYSQL_ROOT_PASSWORD}}"
+          driver-class-name: com.mysql.cj.jdbc.Driver
+  data:
+    redis:
+      host: 127.0.0.1
+      port: {{REDIS_PORT}}
+      password:
+      database: 0
+jeecg:
+  path:
+    upload: {{ROOT}}/upload
+    webapp: {{ROOT}}/upload/webapp
+  domainUrl:
+    pc: http://localhost:{{WEB_PORT}}

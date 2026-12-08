@@ -1,0 +1,8 @@
+bind 127.0.0.1
+port={{REDIS_PORT}}
+protected-mode yes
+dir {{ROOT}}/data/redis
+dbfilename dump.rdb
+appendonly no
+save 900 1
+save 300 10
