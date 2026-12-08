@@ -1,0 +1,23 @@
+# 依赖与构建产物
+**/node_modules/
+**/target/
+**/dist/
+**/.idea/
+**/*.log
+
+# 工具压缩包（体积大，按需单独下载）
+tools/*.zip
+
+# 历史大备份（保留在源码包，不进 Git）
+sql/backup_before_role_optimize_*.sql
+sql/backup_before_role_prune_*.sql
+
+# 部署时生成的配置
+deploy/config/my.ini
+deploy/config/application-dev.yml
+deploy/config/mysql-init-users.sql
+deploy/config/jeecg/
+
+# 本地运行数据
+data/
+logs/
