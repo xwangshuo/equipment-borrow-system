@@ -6,7 +6,9 @@
 jeecg-boot-init.sql
 ```
 
-这是一份完整快照（mysqldump，150 张表 + 全部演示数据），导入后系统即可直接使用。
+这是一份完整快照（mysqldump，159 张表 + 全部演示数据），导入后系统即可直接使用。
+
+> 脚本里的 `airag_model.credential` 中 `apiKey` 已替换为 `YOUR_API_KEY_HERE`：AI 助手要用真实模型时，请在后端「AI 能力 → 模型配置」里填自己的 Key，仓库不保存任何密钥。
 
 ```powershell
 mysql -h127.0.0.1 -P3306 -uroot -proot -e "CREATE DATABASE `jeecg-boot` DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;"
@@ -21,7 +23,7 @@ mysql -h127.0.0.1 -P3306 -uroot -proot --default-character-set=utf8mb4 jeecg-boo
 | 账号 sys_user | 23 |
 | 角色 sys_role | 21 |
 | 菜单/按钮权限 sys_permission | 815 |
-| 角色授权 sys_role_permission | 1898 |
+| 角色授权 sys_role_permission | 1917 |
 | 设备分类 eq_category | 6 |
 | 设备 eq_equipment | 12 |
 | 借用申请 eq_apply | 15 |
