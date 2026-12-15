@@ -11,6 +11,51 @@
     transition: unset;
   }
 
+  // update-begin--author:dsh---date:20261215---for: 顶部导航选中态由「黑色下划线」升级为「浅色胶囊高亮」
+  &.ant-menu-horizontal.ant-menu-light {
+    height: 100%;
+
+    > .ant-menu-item,
+    > .ant-menu-submenu {
+      height: 34px !important;
+      line-height: 34px !important;
+      margin: 0 1px !important;
+      padding: 0 14px !important;
+      border-bottom: none !important;
+      border-radius: 10px;
+      color: #2b2f33;
+      font-weight: 500;
+      transition: background-color 0.18s ease, color 0.18s ease;
+
+      &::after {
+        display: none !important;
+      }
+
+      > .ant-menu-submenu-title,
+      .ant-menu-title-content {
+        height: 34px;
+        line-height: 34px;
+        padding: 0 !important;
+      }
+
+      &:hover,
+      &.ant-menu-item-active,
+      &.ant-menu-submenu-active {
+        background-color: #f4f5f7 !important;
+        color: #17191c !important;
+      }
+
+      &.ant-menu-item-selected,
+      &.ant-menu-submenu-selected,
+      &.ant-menu-submenu-open {
+        background-color: #f0f2f4 !important;
+        color: #17191c !important;
+        font-weight: 600;
+      }
+    }
+  }
+  // update-end--author:dsh---date:20261215---for: 顶部导航选中态由「黑色下划线」升级为「浅色胶囊高亮」
+
   &__sidebar-hor {
     &.ant-menu-horizontal {
       display: flex;

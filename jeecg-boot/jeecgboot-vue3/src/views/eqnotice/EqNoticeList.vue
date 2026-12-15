@@ -71,6 +71,19 @@
     </footer>
 
     <EqNoticeModal @register="registerModal" @success="handleSuccess"></EqNoticeModal>
+
+    <a-modal v-model:open="statsVisible" title="通知已读统计" :footer="null" destroy-on-close>
+      <div v-if="statsLoading" class="eq-read-stats__loading"><a-spin /></div>
+      <template v-else>
+        <div class="eq-read-stats__title">{{ stats.title }}</div>
+        <div class="eq-read-stats__head">
+          <span>{{ stats.read }} / {{ stats.total }} 人已读</span>
+          <strong>{{ stats.rate }}%</strong>
+        </div>
+        <a-progress :percent="stats.rate" :show-info="false" />
+        <p class="eq-read-stats__hint">全员公告按启用用户数统计；指定接收人的通知按 1 人统计。旧通知没有阅读明细时，以原已读标记为准。</p>
+      </template>
+    </a-modal>
   </div>
 </template>
 
@@ -80,7 +93,7 @@
   import { useModal } from '/@/components/Modal';
   import EqNoticeModal from './components/EqNoticeModal.vue';
   import { readStatusOptions } from './EqNotice.data';
-  import { list, deleteOne, markRead } from './EqNotice.api';
+  import { list, deleteOne, markRead, readStats } from './EqNotice.api';
   import { useUserStore } from '/@/store/modules/user';
   import { usePermission } from '/@/hooks/web/usePermission';
   import { useMessage } from '/@/hooks/web/useMessage';
@@ -99,6 +112,9 @@
   const pageNo = ref(1);
   const pageSize = ref(10);
   const filters = reactive<{ title?: string; isRead?: string }>({});
+  const statsVisible = ref(false);
+  const statsLoading = ref(false);
+  const stats = reactive({ title: '', total: 0, read: 0, unread: 0, rate: 0 });
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
 
   function applyNo(record: Recordable) {
@@ -164,6 +180,7 @@
     }
     if (hasPermission('eqnotice:eq_notice:edit')) {
       items.push({ key: 'edit', label: '编辑' });
+      items.push({ key: 'stats', label: '已读统计' });
     }
     if (hasPermission('eqnotice:eq_notice:delete')) {
       items.push({ key: 'delete', label: '删除', danger: true });
@@ -174,6 +191,7 @@
   function onMore(key: string, record: Recordable) {
     if (key === 'read') handleMarkRead(record);
     else if (key === 'edit') handleEdit(record);
+    else if (key === 'stats') handleReadStats(record);
     else if (key === 'delete') handleDelete(record);
   }
 
@@ -213,6 +231,27 @@
     if (!record.userId) return true;
     const userId = userStore.getUserInfo?.userId;
     return String(record.userId) === String(userId);
+  }
+
+  async function handleReadStats(record: Recordable) {
+    stats.title = record.title || '';
+    stats.total = 0;
+    stats.read = 0;
+    stats.unread = 0;
+    stats.rate = 0;
+    statsVisible.value = true;
+    statsLoading.value = true;
+    try {
+      const res: any = await readStats({ noticeId: record.id });
+      stats.total = Number(res?.total ?? 0);
+      stats.read = Number(res?.read ?? 0);
+      stats.unread = Number(res?.unread ?? 0);
+      stats.rate = Number(res?.rate ?? 0);
+    } catch {
+      statsVisible.value = false;
+    } finally {
+      statsLoading.value = false;
+    }
   }
 
   async function handleMarkRead(record: Recordable) {
@@ -376,6 +415,42 @@
 
     &--danger {
       color: var(--eq-status-red);
+    }
+  }
+
+  .eq-read-stats {
+    &__loading {
+      padding: 32px 0;
+      text-align: center;
+    }
+
+    &__title {
+      margin-bottom: 12px;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--eq-ink);
+    }
+
+    &__head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      margin-bottom: 4px;
+      font-size: 13px;
+      color: var(--eq-secondary);
+
+      strong {
+        font-size: 20px;
+        color: var(--eq-brand);
+        font-variant-numeric: tabular-nums;
+      }
+    }
+
+    &__hint {
+      margin: 12px 0 0;
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--eq-muted);
     }
   }
 </style>

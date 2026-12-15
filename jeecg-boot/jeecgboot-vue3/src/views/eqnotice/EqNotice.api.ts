@@ -8,6 +8,7 @@ enum Api {
   save='/eqnotice/eqNotice/add',
   edit='/eqnotice/eqNotice/edit',
   read='/eqnotice/eqNotice/read',
+  readStats='/eqnotice/eqNotice/readStats',
   deleteOne = '/eqnotice/eqNotice/delete',
   deleteBatch = '/eqnotice/eqNotice/deleteBatch',
   importExcel = '/eqnotice/eqNotice/importExcel',
@@ -67,4 +68,9 @@ export const saveOrUpdate = (params, isUpdate,showTip = true) => {
 /** 标记已读（本人通知或通知管理员） */
 export const markRead = (params) => {
   return defHttp.post({url: Api.read, params}, {successMessageMode: 'none'});
+}
+
+/** 已读统计（通知管理员） */
+export const readStats = (params) => {
+  return defHttp.get({url: Api.readStats, params}, {successMessageMode: 'none'});
 }

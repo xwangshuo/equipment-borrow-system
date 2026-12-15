@@ -1,8 +1,8 @@
 <template>
-  <BasicMenuItem v-if="!menuHasChildren(item) && getShowMenu" v-bind="$props" />
+  <BasicMenuItem v-if="!menuHasChildren(item) && getShowMenu" :item="getDisplayItem" :level="level" :theme="theme" :showTitle="showTitle" :isHorizontal="isHorizontal" />
   <SubMenu v-if="menuHasChildren(item) && getShowMenu" :class="[theme]" :key="`submenu-${item.path}`" :popupClassName="prefixCls">
     <template #title>
-      <MenuItemContent v-bind="$props" :item="item" />
+      <MenuItemContent :item="getDisplayItem" :showTitle="showTitle" :level="level" :isHorizontal="isHorizontal" />
     </template>
 
     <template v-for="childrenItem in item.children || []" :key="childrenItem.path">
@@ -12,7 +12,7 @@
 </template>
 <script lang="ts">
   import type { Menu as MenuType } from '/@/router/types';
-  import { defineComponent, computed, watch } from 'vue';
+  import { defineComponent, computed, watch, unref } from 'vue';
   import { Menu } from 'ant-design-vue';
   import { useDesign } from '/@/hooks/web/useDesign';
   import { checkChildrenHidden } from '/@/utils/common/compUtils';
@@ -38,7 +38,38 @@
       const localeStore = useLocaleStore();
       
       const getShowMenu = computed(() => !props.item.meta?.hideMenu);
+
+      // 只有一个可见子菜单且未开启「总是显示父级菜单」时，折叠为普通菜单项，点击直接进入该子菜单
+      const getVisibleChildren = computed(() => (props.item.children || []).filter((child) => !child.meta?.hideMenu));
+
+      // 折叠后实际渲染的菜单项：沿用父级的名称与图标，路径取唯一子菜单
+      const getDisplayItem = computed(() => {
+        const visibleChildren = unref(getVisibleChildren);
+        if (props.item.alwaysShow || props.item.meta?.hideChildrenInMenu || visibleChildren.length !== 1) {
+          return props.item;
+        }
+        const child = visibleChildren[0];
+        return {
+          ...child,
+          // 菜单项文案与图标沿用父级配置，路径使用唯一子菜单
+          name: props.item.name || child.name,
+          title: props.item.title || child.title,
+          icon: props.item.icon || child.icon,
+          hideMenu: props.item.hideMenu ?? child.hideMenu,
+          meta: {
+            ...(child.meta || {}),
+            title: props.item.meta?.title || child.meta?.title,
+            icon: props.item.meta?.icon || child.meta?.icon,
+          },
+        };
+      });
+
       function menuHasChildren(menuTreeItem: MenuType): boolean {
+        const visibleChildren = (menuTreeItem.children || []).filter((child) => !child.meta?.hideMenu);
+        // 单子菜单折叠为一层，不再渲染下拉
+        if (!menuTreeItem.alwaysShow && !menuTreeItem.meta?.hideChildrenInMenu && visibleChildren.length === 1) {
+          return false;
+        }
         return (
           !menuTreeItem.meta?.hideChildrenInMenu &&
           Reflect.has(menuTreeItem, 'children') &&
@@ -66,10 +97,11 @@
       watch(
         () => menuState.selectedKeys,
         async (value) => {
-          if (value.length && value.includes(props.item.path)) {
+          const targetPath = unref(getDisplayItem).path;
+          if (value.length && value.includes(targetPath)) {
             const menus = await getMenus();
-            const getTitle = getMatchingRouterName(menus, props.item.path);
-            localeStore.setPathTitle(props.item.path, getTitle ? getTitle : props.item.name);
+            const getTitle = getMatchingRouterName(menus, targetPath);
+            localeStore.setPathTitle(targetPath, getTitle ? getTitle : props.item.name);
           }
         },
         { immediate: true }
@@ -79,6 +111,7 @@
         menuHasChildren,
         checkChildrenHidden,
         getShowMenu,
+        getDisplayItem,
       };
     },
   });
@@ -87,6 +120,36 @@
   // 代码逻辑说明: 【QQYUN-8762】顶部模式下拉菜单颜色统一
   @prefix-cls: ~'@{namespace}-basic-subMenu';
   html[data-theme='light'] {
+    // update-begin--author:dsh---date:20261215---for: 浅色顶部导航下拉面板统一为圆角卡片、留白与柔和阴影
+    .@{prefix-cls}.ant-menu-light {
+      padding: 6px;
+      border-radius: 12px;
+      box-shadow:
+        0 10px 30px rgba(23, 25, 28, 0.1),
+        0 2px 6px rgba(23, 25, 28, 0.06);
+
+      .ant-menu-item {
+        height: 36px;
+        line-height: 36px;
+        margin: 2px 0;
+        padding: 0 12px !important;
+        border-radius: 8px;
+        color: #2b2f33;
+        font-weight: 500;
+
+        &:hover {
+          background-color: #f4f5f7;
+          color: #17191c;
+        }
+
+        &.ant-menu-item-selected {
+          background-color: #f0f2f4;
+          color: #17191c;
+          font-weight: 600;
+        }
+      }
+    }
+    // update-end--author:dsh---date:20261215---for: 浅色顶部导航下拉面板统一为圆角卡片、留白与柔和阴影
     .@{prefix-cls}.ant-menu-dark {
       background-color: var(--header-bg-color);
       color: rgba(255, 255, 255, 0.9);

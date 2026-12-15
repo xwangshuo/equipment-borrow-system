@@ -44,6 +44,9 @@ export const columns: BasicColumn[] = [
     },
   },
   { title: '用途', align: 'left', dataIndex: 'purpose', width: 180, ellipsis: true, defaultHidden: true },
+  { title: '担保人', align: 'center', dataIndex: 'guarantorName', width: 100, defaultHidden: true },
+  { title: '担保人手机号', align: 'center', dataIndex: 'guarantorPhone', width: 130, defaultHidden: true },
+  { title: '担保人单位', align: 'left', dataIndex: 'guarantorDept', width: 150, ellipsis: true, defaultHidden: true },
   { title: '审批人', align: 'center', dataIndex: 'approver', width: 100, defaultHidden: true },
   { title: '审批意见', align: 'left', dataIndex: 'approveRemark', width: 180, ellipsis: true, defaultHidden: true },
 ];
@@ -113,8 +116,31 @@ export const formSchema: FormSchema[] = [
     label: '用途说明',
     field: 'purpose',
     component: 'InputTextArea',
-    componentProps: { rows: 3, maxlength: 200, showCount: true },
+    componentProps: { rows: 3, maxlength: 500, showCount: true },
     dynamicRules: () => [{ required: true, message: '请填写用途，审批时要用' }],
+  },
+  {
+    label: '担保人姓名',
+    field: 'guarantorName',
+    component: 'Input',
+    componentProps: { placeholder: '校外人员/校友必填，须为校内教职工', maxlength: 50 },
+    helpMessage: '学生、研究生、教师、科研人员可留空；校外人员/校友借用必须填写校内担保人。',
+  },
+  {
+    label: '担保人手机号',
+    field: 'guarantorPhone',
+    component: 'Input',
+    componentProps: { placeholder: '校外人员/校友必填', maxlength: 11 },
+    dynamicRules: ({ values }) => {
+      if (!values.guarantorPhone) return [];
+      return [{ pattern: /^1[3-9]\d{9}$/, message: '请输入正确的手机号' }];
+    },
+  },
+  {
+    label: '担保人单位',
+    field: 'guarantorDept',
+    component: 'Input',
+    componentProps: { placeholder: '如：计算机学院 网络工程系', maxlength: 100 },
   },
   // 主键隐藏字段
   { label: '', field: 'id', component: 'Input', show: false },

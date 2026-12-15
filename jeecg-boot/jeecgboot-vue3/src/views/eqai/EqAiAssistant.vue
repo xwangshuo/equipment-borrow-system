@@ -107,7 +107,7 @@
   const dataMessages = ref<Message[]>([
     {
       role: 'bot',
-      text: '你好，我是实验室资源平台的智能助手。直接问我库存、场地和规则，比如“交换机还能借几台”。',
+      text: '你好，我是 LabShare Platform 的智能助手。直接问我库存、场地和规则，比如“交换机还能借几台”。',
     },
   ]);
   const policyMessages = ref<Message[]>([
