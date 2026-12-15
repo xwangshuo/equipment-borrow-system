@@ -1,5 +1,5 @@
 bind 127.0.0.1
-port={{REDIS_PORT}}
+port {{REDIS_PORT}}
 protected-mode yes
 dir {{ROOT}}/data/redis
 dbfilename dump.rdb

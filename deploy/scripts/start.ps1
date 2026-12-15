@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 Write-Header '设备借用与预约管理系统 - 启动'
 Write-Step "安装目录：$($script:Root)"
 Ensure-RuntimeDirs
+Render-RuntimeConfigs
 
 $required = @(
     @{ Path = $script:MySqld; Name = 'MySQL 主程序' },
@@ -37,7 +38,7 @@ if (-not (Start-Web))    { exit 1 }
 Write-Header '启动完成'
 Write-Host ''
 Write-Host ("  访问地址 : http://localhost:$($script:WebPort)") -ForegroundColor Green
-Write-Host  '  管理员   : admin / 123456' -ForegroundColor Green
+Write-Host  '  管理员   : admin / 见 管理员口令.md' -ForegroundColor Green
 Write-Host  '  学生账号 : eqstudent / 123456' -ForegroundColor Gray
 Write-Host  '  教师账号 : eqteacher / 123456' -ForegroundColor Gray
 Write-Host ''
