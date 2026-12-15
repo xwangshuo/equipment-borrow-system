@@ -6,7 +6,10 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.jeecg.common.exception.JeecgBootException;
@@ -16,6 +19,12 @@ import org.jeecg.modules.eqbooking.mapper.EqBookingMapper;
 import org.jeecg.modules.eqbooking.service.IEqBookingService;
 import org.jeecg.modules.eqcommon.constant.EqBookingStatus;
 import org.jeecg.modules.eqcommon.rule.EqBizRules;
+import org.jeecg.modules.eqkernel.entity.EqReservation;
+import org.jeecg.modules.eqkernel.service.EqAuditLogService;
+import org.jeecg.modules.eqkernel.service.EqOutboxService;
+import org.jeecg.modules.eqkernel.service.EqReservationService;
+import org.jeecg.modules.eqkernel.service.EqStateLogService;
+import org.jeecg.modules.eqnotice.mapper.EqNoticeMapper;
 import org.jeecg.modules.eqroom.entity.EqRoom;
 import org.jeecg.modules.eqroom.mapper.EqRoomMapper;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -32,8 +41,8 @@ import lombok.extern.slf4j.Slf4j;
  * @Description: 场地预约业务实现
  * 状态：0待审核 1已通过 2已驳回 3使用中 4已完成 5已取消 6已爽约
  *
- * 冲突口径：同一场地，status IN ('0','1','3') 视为占位，时间区间相交即冲突。
- * 提交时对场地行加锁，保证同一场地的并发提交串行化。
+ * 冲突口径：同一场地，eq_reservation 中 HELD/CONFIRMED/ACTIVE 的时段相交即冲突。
+ * 提交时对场地行加锁，保证同一场地的并发提交串行化；冲突判断读时间账而不是业务单状态。
  *
  * @Author: jeecg-boot
  * @Date:   2026-12-08
@@ -59,6 +68,16 @@ public class EqBookingServiceImpl extends ServiceImpl<EqBookingMapper, EqBooking
     private EqBookingMapper bookingMapper;
     @Autowired
     private EqRoomMapper roomMapper;
+    @Autowired
+    private EqNoticeMapper noticeMapper;
+    @Autowired
+    private EqStateLogService stateLogService;
+    @Autowired
+    private EqAuditLogService auditLogService;
+    @Autowired
+    private EqReservationService reservationService;
+    @Autowired
+    private EqOutboxService outboxService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -116,7 +135,8 @@ public class EqBookingServiceImpl extends ServiceImpl<EqBookingMapper, EqBooking
         if (room.getCapacity() != null && room.getCapacity() > 0 && people > room.getCapacity()) {
             throw new JeecgBootException("使用人数超过场地容量（最多 " + room.getCapacity() + " 人）");
         }
-        int conflict = bookingMapper.countConflict(booking.getRoomId(), start, end, null);
+        int conflict = reservationService.countConflicts(
+                EqReservationService.RESOURCE_ROOM, booking.getRoomId(), start, end, null);
         if (conflict > 0) {
             throw new JeecgBootException("该时段与已有预约冲突，请选择其他时段");
         }
@@ -141,6 +161,7 @@ public class EqBookingServiceImpl extends ServiceImpl<EqBookingMapper, EqBooking
         booking.setSysOrgCode(user.getOrgCode());
         booking.setDelFlag(0);
         this.save(booking);
+        reservationService.sync(booking, EqReservation.HELD);
         return booking;
     }
 
@@ -155,13 +176,26 @@ public class EqBookingServiceImpl extends ServiceImpl<EqBookingMapper, EqBooking
         if (remark != null && remark.length() > 1000) {
             throw new JeecgBootException("审核意见不能超过 1000 字");
         }
-        db.setStatus(pass ? APPROVED : REJECTED);
-        db.setApprover(user.getRealname());
-        db.setApproveTime(new Date());
-        db.setApproveRemark(remark == null ? "" : remark);
-        db.setUpdateBy(user.getUsername());
-        db.setUpdateTime(new Date());
-        this.updateById(db);
+        String oldStatus = db.getStatus();
+        String toState = pass ? APPROVED : REJECTED;
+        String traceId = newTraceId();
+        Date now = new Date();
+        EqBooking patch = new EqBooking()
+                .setStatus(toState)
+                .setApprover(user.getRealname())
+                .setApproveTime(now)
+                .setApproveRemark(remark == null ? "" : remark)
+                .setUpdateBy(user.getUsername())
+                .setUpdateTime(now);
+        boolean updated = this.update(patch, new QueryWrapper<EqBooking>()
+                .eq("id", id).eq("status", PENDING));
+        if (!updated) {
+            throw stateChanged();
+        }
+        stateLogService.record("BOOKING", id, oldStatus, "APPROVE", toState, user, traceId);
+        auditLogService.record(user, "BOOKING_APPROVE", "BOOKING", id,
+                bookingSnapshot(db, oldStatus), bookingSnapshot(db, toState), traceId);
+        reservationService.sync(db, pass ? EqReservation.CONFIRMED : EqReservation.RELEASED);
     }
 
     @Override
@@ -183,11 +217,21 @@ public class EqBookingServiceImpl extends ServiceImpl<EqBookingMapper, EqBooking
         if (now.after(db.getEndTime())) {
             throw new JeecgBootException("预约时段已结束，无法签到");
         }
-        db.setStatus(IN_USE);
-        db.setCheckinTime(now);
-        db.setUpdateBy(user.getUsername());
-        db.setUpdateTime(now);
-        this.updateById(db);
+        String traceId = newTraceId();
+        EqBooking patch = new EqBooking()
+                .setStatus(IN_USE)
+                .setCheckinTime(now)
+                .setUpdateBy(user.getUsername())
+                .setUpdateTime(now);
+        boolean updated = this.update(patch, new QueryWrapper<EqBooking>()
+                .eq("id", id).eq("status", APPROVED));
+        if (!updated) {
+            throw stateChanged();
+        }
+        stateLogService.record("BOOKING", id, APPROVED, "CHECKIN", IN_USE, user, traceId);
+        auditLogService.record(user, "BOOKING_CHECKIN", "BOOKING", id,
+                bookingSnapshot(db, APPROVED), bookingSnapshot(db, IN_USE), traceId);
+        reservationService.sync(db, EqReservation.ACTIVE);
     }
 
     @Override
@@ -202,11 +246,21 @@ public class EqBookingServiceImpl extends ServiceImpl<EqBookingMapper, EqBooking
             throw new JeecgBootException("只能结束本人的预约");
         }
         Date now = new Date();
-        db.setStatus(FINISHED);
-        db.setActualEndTime(now);
-        db.setUpdateBy(user.getUsername());
-        db.setUpdateTime(now);
-        this.updateById(db);
+        String traceId = newTraceId();
+        EqBooking patch = new EqBooking()
+                .setStatus(FINISHED)
+                .setActualEndTime(now)
+                .setUpdateBy(user.getUsername())
+                .setUpdateTime(now);
+        boolean updated = this.update(patch, new QueryWrapper<EqBooking>()
+                .eq("id", id).eq("status", IN_USE));
+        if (!updated) {
+            throw stateChanged();
+        }
+        stateLogService.record("BOOKING", id, IN_USE, "FINISH", FINISHED, user, traceId);
+        auditLogService.record(user, "BOOKING_FINISH", "BOOKING", id,
+                bookingSnapshot(db, IN_USE), bookingSnapshot(db, FINISHED), traceId);
+        reservationService.sync(db, EqReservation.RELEASED);
     }
 
     @Override
@@ -223,10 +277,22 @@ public class EqBookingServiceImpl extends ServiceImpl<EqBookingMapper, EqBooking
         if (!canManageAll && !isOwner(db, user)) {
             throw new JeecgBootException("只能取消本人的预约");
         }
-        db.setStatus(CANCELED);
-        db.setUpdateBy(user.getUsername());
-        db.setUpdateTime(new Date());
-        this.updateById(db);
+        String oldStatus = db.getStatus();
+        Date now = new Date();
+        String traceId = newTraceId();
+        EqBooking patch = new EqBooking()
+                .setStatus(CANCELED)
+                .setUpdateBy(user.getUsername())
+                .setUpdateTime(now);
+        boolean updated = this.update(patch, new QueryWrapper<EqBooking>()
+                .eq("id", id).eq("status", oldStatus));
+        if (!updated) {
+            throw stateChanged();
+        }
+        stateLogService.record("BOOKING", id, oldStatus, "CANCEL", CANCELED, user, traceId);
+        auditLogService.record(user, "BOOKING_CANCEL", "BOOKING", id,
+                bookingSnapshot(db, oldStatus), bookingSnapshot(db, CANCELED), traceId);
+        reservationService.sync(db, EqReservation.RELEASED);
     }
 
     @Override
@@ -251,6 +317,36 @@ public class EqBookingServiceImpl extends ServiceImpl<EqBookingMapper, EqBooking
             result.put(status, cnt == null ? 0 : Integer.parseInt(String.valueOf(cnt)));
         }
         return result;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public int markNoShow() {
+        Date now = new Date();
+        List<EqBooking> noShows = this.list(new QueryWrapper<EqBooking>()
+                .eq("status", APPROVED)
+                .isNull("checkin_time")
+                .lt("end_time", now));
+        if (noShows.isEmpty()) {
+            return 0;
+        }
+        int marked = bookingMapper.markNoShow();
+        reservationService.releaseByBookingIds(noShows.stream().map(EqBooking::getId).collect(java.util.stream.Collectors.toList()));
+        String traceId = newTraceId();
+        for (EqBooking booking : noShows) {
+            stateLogService.record("BOOKING", booking.getId(), APPROVED, "NO_SHOW", NO_SHOW, null, traceId);
+            auditLogService.record(null, "BOOKING_NO_SHOW", "BOOKING", booking.getId(),
+                    bookingSnapshot(booking, APPROVED), bookingSnapshot(booking, NO_SHOW), traceId);
+            if (booking.getApplicantId() == null || booking.getApplicantId().isEmpty()) {
+                continue;
+            }
+            outboxService.publishNotice(booking.getId(), booking.getApplicantId(), "场地预约爽约提醒",
+                    "您预约的【" + booking.getRoomName() + "】于 "
+                            + formatMinute(booking.getStartTime()) + " 开始，因未签到已记为爽约。"
+                            + "累计爽约会影响后续预约，请按时到场或提前取消。",
+                    booking.getSysOrgCode());
+        }
+        return marked;
     }
 
     @Override
@@ -281,6 +377,27 @@ public class EqBookingServiceImpl extends ServiceImpl<EqBookingMapper, EqBooking
         return booking.getCreateBy() != null && booking.getCreateBy().equals(user.getUsername());
     }
 
+    private JeecgBootException stateChanged() {
+        return new JeecgBootException("预约状态已变更，请刷新后重试");
+    }
+
+    private String newTraceId() {
+        return UUID.randomUUID().toString().replace("-", "");
+    }
+
+    private Map<String, Object> bookingSnapshot(EqBooking booking, String status) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("id", booking.getId());
+        snapshot.put("status", status);
+        snapshot.put("roomId", booking.getRoomId());
+        snapshot.put("applicantId", booking.getApplicantId());
+        snapshot.put("startTime", booking.getStartTime());
+        snapshot.put("endTime", booking.getEndTime());
+        snapshot.put("approver", booking.getApprover());
+        snapshot.put("approveRemark", booking.getApproveRemark());
+        return snapshot;
+    }
+
     /** YY + 时间戳 + 3 位随机，唯一键冲突时重试 */
     private String nextNo(EqBooking booking) {
         for (int i = 0; i < 3; i++) {
@@ -295,6 +412,14 @@ public class EqBookingServiceImpl extends ServiceImpl<EqBookingMapper, EqBooking
 
     private static LocalDate toLocalDate(Date date) {
         return date.toInstant().atZone(ZoneId.systemDefault()).toLocalDate();
+    }
+
+    private static String formatMinute(Date date) {
+        if (date == null) {
+            return "—";
+        }
+        return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+                .format(date.toInstant().atZone(ZoneId.systemDefault()));
     }
 
     private static LocalTime toLocalTime(Date date) {

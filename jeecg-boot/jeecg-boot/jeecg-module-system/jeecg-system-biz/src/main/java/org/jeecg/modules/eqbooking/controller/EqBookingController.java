@@ -15,10 +15,12 @@ import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.common.util.oConvertUtils;
 import org.jeecg.modules.eqbooking.entity.EqBooking;
 import org.jeecg.modules.eqbooking.service.IEqBookingService;
+import org.jeecg.modules.eqkernel.service.EqIdempotencyService;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -45,6 +47,10 @@ public class EqBookingController extends JeecgController<EqBooking, IEqBookingSe
 
     @Autowired
     private IEqBookingService eqBookingService;
+    @Autowired
+    private EqIdempotencyService idempotencyService;
+    @Autowired
+    private ObjectMapper objectMapper;
 
     private LoginUser currentUser() {
         return (LoginUser) SecurityUtils.getSubject().getPrincipal();
@@ -127,12 +133,26 @@ public class EqBookingController extends JeecgController<EqBooking, IEqBookingSe
     @Operation(summary = "eq_booking-提交预约")
     @RequiresPermissions("eqbooking:eq_booking:add")
     @PostMapping(value = "/add")
-    public Result<String> add(@RequestBody EqBooking eqBooking) {
+    public Result<String> add(@RequestBody EqBooking eqBooking,
+                              @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
         LoginUser loginUser = currentUser();
         if (loginUser == null) {
             return Result.error("未登录或登录已过期");
         }
-        eqBookingService.submit(eqBooking, loginUser);
+        String key = null;
+        String requestHash = null;
+        if (idempotencyKey != null && !idempotencyKey.trim().isEmpty()) {
+            key = "booking:submit:" + loginUser.getId() + ":" + idempotencyKey.trim();
+            try {
+                requestHash = EqIdempotencyService.sha256(objectMapper.writeValueAsString(eqBooking));
+            } catch (Exception e) {
+                return Result.error("请求参数序列化失败，请重试");
+            }
+        }
+        idempotencyService.execute(key, requestHash, () -> {
+            EqBooking saved = eqBookingService.submit(eqBooking, loginUser);
+            return saved.getId();
+        });
         return Result.OK("预约提交成功，等待审核");
     }
 

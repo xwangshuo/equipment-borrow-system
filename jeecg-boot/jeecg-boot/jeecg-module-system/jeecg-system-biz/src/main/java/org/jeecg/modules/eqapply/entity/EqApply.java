@@ -72,9 +72,21 @@ public class EqApply implements Serializable {
 	@Excel(name = "用途说明", width = 15)
     @Schema(description = "用途说明")
     private java.lang.String purpose;
-	/**状态(0待审批 1已通过 2已驳回 3已借出 4已归还 5已超期)*/
-	@Excel(name = "状态(0待审批 1已通过 2已驳回 3已借出 4已归还 5已超期)", width = 15)
-    @Schema(description = "状态(0待审批 1已通过 2已驳回 3已借出 4已归还 5已超期)")
+	/**担保人姓名（校外人员/校友必填）*/
+	@Excel(name = "担保人姓名", width = 15)
+	@Schema(description = "担保人姓名（校外人员/校友必填）")
+    private java.lang.String guarantorName;
+	/**担保人手机号*/
+	@Excel(name = "担保人手机号", width = 15)
+	@Schema(description = "担保人手机号")
+    private java.lang.String guarantorPhone;
+	/**担保人单位/院系*/
+	@Excel(name = "担保人单位", width = 20)
+	@Schema(description = "担保人单位/院系")
+    private java.lang.String guarantorDept;
+	/**状态(0待审批 1已通过 2已驳回 3已借出 4已归还 5已超期 6待二级审批 7已取消)*/
+	@Excel(name = "状态", width = 15, replace = {"待审批_0","已通过_1","已驳回_2","已借出_3","已归还_4","已超期_5","待二级审批_6","已取消_7"})
+    @Schema(description = "状态(0待审批 1已通过 2已驳回 3已借出 4已归还 5已超期 6待二级审批 7已取消)")
     private java.lang.String status;
 	/**审批人*/
 	@Excel(name = "审批人", width = 15)

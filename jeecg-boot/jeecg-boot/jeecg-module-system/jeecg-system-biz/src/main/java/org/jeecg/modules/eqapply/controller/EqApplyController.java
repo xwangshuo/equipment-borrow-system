@@ -11,16 +11,19 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.apache.shiro.SecurityUtils;
 import org.apache.shiro.subject.Subject;
 import org.jeecg.common.api.vo.Result;
+import org.jeecg.common.exception.JeecgBootException;
 import org.jeecg.common.system.query.QueryGenerator;
 import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.common.util.oConvertUtils;
 import org.jeecg.modules.eqapply.entity.EqApply;
 import org.jeecg.modules.eqapply.service.IEqApplyService;
 import org.jeecg.modules.eqcommon.constant.EqApplyStatus;
+import org.jeecg.modules.eqkernel.service.EqIdempotencyService;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -47,13 +50,17 @@ import org.apache.shiro.authz.annotation.RequiresPermissions;
 public class EqApplyController extends JeecgController<EqApply, IEqApplyService> {
 	@Autowired
 	private IEqApplyService eqApplyService;
+	@Autowired
+	private EqIdempotencyService idempotencyService;
+	@Autowired
+	private ObjectMapper objectMapper;
 
 	/**
 	 * 数据范围三档：
-	 * ALL  全校——管理/审计/导出、二级审批（院系负责人、设备处、校领导）；
-	 * DEPT 本院系——一级审批（指导教师、实验室负责人）与借还经办（保管员、实验室负责人）；
+	 * ALL  全校——设备管理员/设备处/校领导、审计与统计导出；
+	 * DEPT 本院系——院系负责人二级审批、指导教师一级审批、保管员/实验室负责人借还经办；
 	 * SELF 仅本人——普通借用人。
-	 * 本院系按 org_code 前两级（6 位）近似，精确到实验室需要给设备补归属字段，列入已知限制。
+	 * 本院系按 org_code 前两级（6 位）近似，精确到实验室/导师需要给设备补归属字段，列入已知限制。
 	 */
 	private static final int SCOPE_ALL = 0;
 	private static final int SCOPE_DEPT = 1;
@@ -66,11 +73,21 @@ public class EqApplyController extends JeecgController<EqApply, IEqApplyService>
 
 	private int dataScope() {
 		Subject subject = SecurityUtils.getSubject();
+		// 全校口径只认“角色 + 明确的全量权限”，不认 exportXls：
+		// 否则一次导出权限误配就会把列表/统计/导出全部放大到全校。
+		if (subject.hasRole("admin")
+				|| subject.hasRole("eq_asset_manager")
+				|| subject.hasRole("eq_auditor")
+				|| subject.hasRole("eq_statistician")) {
+			return SCOPE_ALL;
+		}
 		if (subject.isPermitted("eqapply:eq_apply:manageAll")
-				|| subject.isPermitted("eqapply:eq_apply:exportXls")
-				|| subject.isPermitted("eqapply:eq_apply:approve2")
 				|| subject.isPermitted("eqapply:eq_apply:approveSpecial")) {
 			return SCOPE_ALL;
+		}
+		// 二级审批同时存在于院系负责人和设备处：设备处看全校，院系负责人只看本院系
+		if (subject.isPermitted("eqapply:eq_apply:approve2")) {
+			return subject.hasRole("eq_asset_office") ? SCOPE_ALL : SCOPE_DEPT;
 		}
 		if (subject.isPermitted("eqapply:eq_apply:approve")
 				|| subject.isPermitted("eqapply:eq_apply:remark")
@@ -194,12 +211,26 @@ public class EqApplyController extends JeecgController<EqApply, IEqApplyService>
 	@Operation(summary="eq_apply-提交申请")
 	@RequiresPermissions("eqapply:eq_apply:add")
 	@PostMapping(value = "/add")
-	public Result<String> add(@RequestBody EqApply eqApply) {
+	public Result<String> add(@RequestBody EqApply eqApply,
+							  @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey) {
 		LoginUser loginUser = currentUser();
 		if (loginUser == null) {
 			return Result.error("未登录或登录已过期");
 		}
-		eqApplyService.submit(eqApply, loginUser);
+		String key = null;
+		String requestHash = null;
+		if (idempotencyKey != null && !idempotencyKey.trim().isEmpty()) {
+			key = "apply:submit:" + loginUser.getId() + ":" + idempotencyKey.trim();
+			try {
+				requestHash = EqIdempotencyService.sha256(objectMapper.writeValueAsString(eqApply));
+			} catch (Exception e) {
+				return Result.error("请求参数序列化失败，请重试");
+			}
+		}
+		idempotencyService.execute(key, requestHash, () -> {
+			EqApply saved = eqApplyService.submit(eqApply, loginUser);
+			return saved.getId();
+		});
 		return Result.OK("申请提交成功，等待审批");
 	}
 
@@ -482,11 +513,14 @@ public class EqApplyController extends JeecgController<EqApply, IEqApplyService>
 	}
 
     /**
-    * 导出excel：exportXls 权限只授予全量查看角色，与列表口径一致
+    * 导出excel：只允许全校范围账号导出，避免 exportXls 权限误配直接把全校申请单拿走
     */
     @RequiresPermissions("eqapply:eq_apply:exportXls")
     @RequestMapping(value = "/exportXls")
     public ModelAndView exportXls(HttpServletRequest request, EqApply eqApply) {
+        if (dataScope() != SCOPE_ALL) {
+            throw new JeecgBootException("当前账号没有全校数据权限，不能导出全量申请单");
+        }
         return super.exportXls(request, eqApply, EqApply.class, "eq_apply");
     }
 

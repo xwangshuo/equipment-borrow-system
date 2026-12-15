@@ -33,6 +33,9 @@ public interface IEqBookingService extends IService<EqBooking> {
     /** 状态计数，口径与列表数据范围一致 */
     Map<String, Integer> statusCount(String createBy, String applicantId);
 
+    /** 每日扫描：已通过但未签到且已过结束时间的预约置为已爽约，返回影响行数 */
+    int markNoShow();
+
     /** 某场地有效预约数（待审核/已通过/使用中），删除场地前校验用 */
     long countActiveByRoom(String roomId);
 }

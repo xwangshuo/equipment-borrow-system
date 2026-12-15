@@ -11,6 +11,7 @@ import org.jeecg.common.api.vo.Result;
 import org.jeecg.common.system.query.QueryGenerator;
 import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.common.util.oConvertUtils;
+import org.jeecg.modules.eqcommon.scope.EqDataScope;
 import org.jeecg.modules.eqstocktake.entity.EqStocktake;
 import org.jeecg.modules.eqstocktake.entity.EqStocktakeItem;
 import org.jeecg.modules.eqstocktake.service.IEqStocktakeService;
@@ -58,6 +59,14 @@ public class EqStocktakeController extends JeecgController<EqStocktake, IEqStock
         if (oConvertUtils.isNotEmpty(nameKeyword)) {
             queryWrapper.like("stocktake_name", nameKeyword.trim());
         }
+        LoginUser loginUser = (LoginUser) SecurityUtils.getSubject().getPrincipal();
+        if (loginUser == null) {
+            return Result.error("未登录或登录已过期");
+        }
+        org.apache.shiro.subject.Subject subject = SecurityUtils.getSubject();
+        boolean all = EqDataScope.isAll(subject, "eq_asset_manager", "eq_auditor", "eq_statistician");
+        boolean dept = subject.hasRole("eq_keeper") || subject.hasRole("eq_lab_manager");
+        EqDataScope.restrict(queryWrapper, loginUser, all, dept);
         queryWrapper.orderByDesc("create_time");
         Page<EqStocktake> page = new Page<EqStocktake>(pageNo, pageSize);
         IPage<EqStocktake> pageList = eqStocktakeService.page(page, queryWrapper);
@@ -179,6 +188,8 @@ public class EqStocktakeController extends JeecgController<EqStocktake, IEqStock
     @RequiresPermissions("eqstocktake:eq_stocktake:exportXls")
     @RequestMapping(value = "/exportXls")
     public ModelAndView exportXls(HttpServletRequest request, EqStocktake eqStocktake) {
+        EqDataScope.assertAll(SecurityUtils.getSubject(),
+                "eq_asset_manager", "eq_auditor", "eq_statistician");
         return super.exportXls(request, eqStocktake, EqStocktake.class, "eq_stocktake");
     }
 

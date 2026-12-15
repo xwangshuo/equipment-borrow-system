@@ -71,4 +71,41 @@ public interface EqBoardMapper {
     @Select("SELECT COALESCE(NULLIF(sys_org_code,''),'未分配') AS dept, COALESCE(SUM(total_num),0) AS total " +
             "FROM eq_equipment WHERE del_flag = 0 AND status <> '4' GROUP BY sys_org_code ORDER BY total DESC LIMIT 6")
     List<Map<String, Object>> deptDistribution();
+
+    // ==================== 统计报表（设计 2.1 统计报表员：利用率 / 借用 TOP10 / 维修费用） ====================
+
+    /** 报表核心指标 */
+    @Select("SELECT " +
+            "(SELECT COUNT(*) FROM eq_equipment WHERE del_flag = 0 AND status <> '4') AS equipmentCount, " +
+            "(SELECT COALESCE(SUM(total_num),0) FROM eq_equipment WHERE del_flag = 0 AND status <> '4') AS equipmentTotal, " +
+            "(SELECT COUNT(*) FROM eq_apply WHERE del_flag = 0 AND YEAR(create_time) = YEAR(CURDATE())) AS yearApplyCount, " +
+            "(SELECT COUNT(*) FROM eq_apply WHERE del_flag = 0 AND status = '3') AS onLoanCount, " +
+            "(SELECT COUNT(*) FROM eq_apply WHERE del_flag = 0 AND status = '5') AS overdueCount, " +
+            "(SELECT COUNT(*) FROM eq_booking WHERE del_flag = 0 AND status = '6') AS noShowCount, " +
+            "(SELECT COUNT(*) FROM eq_booking WHERE del_flag = 0 AND status = '1') AS bookingApprovedCount, " +
+            "(SELECT COALESCE(SUM(cost),0) FROM eq_repair WHERE del_flag = 0 AND YEAR(repair_date) = YEAR(CURDATE())) AS yearRepairCost")
+    Map<String, Object> reportSummary();
+
+    /** 设备利用率 TOP20：已借出/已归还/已超期的数量合计 ÷ 设备总量 */
+    @Select("SELECT e.equipment_code AS code, e.equipment_name AS name, e.total_num AS totalNum, " +
+            "COALESCE(SUM(CASE WHEN a.status IN ('2','3','5') THEN a.num ELSE 0 END),0) AS borrowNum, " +
+            "ROUND(COALESCE(SUM(CASE WHEN a.status IN ('2','3','5') THEN a.num ELSE 0 END),0) * 100 / GREATEST(e.total_num,1),1) AS rate " +
+            "FROM eq_equipment e LEFT JOIN eq_apply a ON a.equipment_id = e.id AND a.del_flag = 0 " +
+            "WHERE e.del_flag = 0 AND e.status <> '4' " +
+            "GROUP BY e.id, e.equipment_code, e.equipment_name, e.total_num " +
+            "ORDER BY rate DESC, borrowNum DESC LIMIT 20")
+    List<Map<String, Object>> utilization();
+
+    /** 设备借用 TOP10（按申请单数） */
+    @Select("SELECT equipment_name AS name, COUNT(*) AS cnt, COALESCE(SUM(num),0) AS totalNum " +
+            "FROM eq_apply WHERE del_flag = 0 AND status IN ('2','3','4','5') " +
+            "GROUP BY equipment_name ORDER BY cnt DESC, totalNum DESC LIMIT 10")
+    List<Map<String, Object>> borrowTop10();
+
+    /** 近 12 个月维修费用 */
+    @Select("SELECT DATE_FORMAT(repair_date,'%Y-%m') AS month, COUNT(*) AS cnt, COALESCE(SUM(cost),0) AS cost " +
+            "FROM eq_repair WHERE del_flag = 0 " +
+            "AND repair_date >= DATE_SUB(DATE_FORMAT(CURDATE(),'%Y-%m-01'), INTERVAL 11 MONTH) " +
+            "GROUP BY DATE_FORMAT(repair_date,'%Y-%m') ORDER BY month")
+    List<Map<String, Object>> repairMonthly();
 }

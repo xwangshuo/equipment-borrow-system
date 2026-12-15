@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Collectors;
 
@@ -27,6 +28,12 @@ import org.jeecg.modules.eqapply.mapper.EqRoleRuleMapper;
 import org.jeecg.modules.eqapply.service.IEqApplyService;
 import org.jeecg.modules.eqequipment.entity.EqEquipment;
 import org.jeecg.modules.eqequipment.mapper.EqEquipmentMapper;
+import org.jeecg.modules.eqkernel.service.EqApplyApprovalService;
+import org.jeecg.modules.eqkernel.service.EqAuditLogService;
+import org.jeecg.modules.eqkernel.service.EqOutboxService;
+import org.jeecg.modules.eqkernel.service.EqReservationService;
+import org.jeecg.modules.eqkernel.service.EqStateLogService;
+import org.jeecg.modules.eqkernel.service.EqStockLedgerService;
 import org.jeecg.modules.eqnotice.entity.EqNotice;
 import org.jeecg.modules.eqnotice.mapper.EqNoticeMapper;
 import org.jeecg.modules.eqrecord.entity.EqRecord;
@@ -90,6 +97,18 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
     private EqNoticeMapper noticeMapper;
     @Autowired
     private EqRoleRuleMapper roleRuleMapper;
+    @Autowired
+    private EqStateLogService stateLogService;
+    @Autowired
+    private EqAuditLogService auditLogService;
+    @Autowired
+    private EqStockLedgerService stockLedgerService;
+    @Autowired
+    private EqApplyApprovalService approvalService;
+    @Autowired
+    private EqReservationService reservationService;
+    @Autowired
+    private EqOutboxService outboxService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -98,6 +117,7 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
             throw new JeecgBootException("登录状态已失效，请重新登录");
         }
         Date now = new Date();
+        String traceId = newTraceId();
         EqEquipment equipment = validateApply(apply, null, user.getId(), now, true);
         fillNewApply(apply, equipment, user, now);
 
@@ -105,6 +125,9 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
             apply.setApplyNo(nextApplyNo());
             try {
                 this.save(apply);
+                stateLogService.record("APPLY", apply.getId(), "", "SUBMIT", PENDING, user, traceId);
+                auditLogService.record(user, "APPLY_SUBMIT", "APPLY", apply.getId(),
+                        null, applySnapshot(apply, PENDING), traceId);
                 return apply;
             } catch (DuplicateKeyException e) {
                 if (attempt >= 2) {
@@ -206,6 +229,16 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         if (apply.getPurpose() == null) {
             apply.setPurpose(db.getPurpose());
         }
+        // 局部编辑未传担保字段时沿用原值，避免校外人员改用途把担保信息清空
+        if (apply.getGuarantorName() == null) {
+            apply.setGuarantorName(db.getGuarantorName());
+        }
+        if (apply.getGuarantorPhone() == null) {
+            apply.setGuarantorPhone(db.getGuarantorPhone());
+        }
+        if (apply.getGuarantorDept() == null) {
+            apply.setGuarantorDept(db.getGuarantorDept());
+        }
 
         boolean timeChanged = !Objects.equals(db.getStartTime(), apply.getStartTime())
                 || !Objects.equals(db.getEndTime(), apply.getEndTime());
@@ -219,7 +252,10 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         String applicantId = db.getApplicantId() == null ? user.getId() : db.getApplicantId();
         EqEquipment equipment = validateApply(apply, db.getId(), applicantId, new Date(), timeChanged);
         apply.setEquipmentName(equipment.getEquipmentName());
-        apply.setStatus(db.getStatus());
+        // 状态不由编辑接口写：用当前状态做 CAS，避免与审批并发时把已通过/已驳回的单据改回待审批
+        String oldStatus = db.getStatus();
+        String traceId = newTraceId();
+        apply.setStatus(null);
         apply.setApplyNo(db.getApplyNo());
         apply.setApplicantId(db.getApplicantId());
         apply.setApplicantName(db.getApplicantName());
@@ -235,7 +271,14 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         apply.setDelFlag(db.getDelFlag());
         apply.setUpdateBy(user.getUsername());
         apply.setUpdateTime(new Date());
-        this.updateById(apply);
+        boolean updated = this.update(apply, new QueryWrapper<EqApply>()
+                .eq("id", db.getId()).eq("status", oldStatus));
+        if (!updated) {
+            throw stateChanged();
+        }
+        apply.setStatus(oldStatus);
+        auditLogService.record(user, "APPLY_EDIT", "APPLY", db.getId(),
+                applySnapshot(db, oldStatus), applySnapshot(apply, oldStatus), traceId);
         return apply;
     }
 
@@ -262,6 +305,8 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
 
         String safeRemark = truncate(remark, MAX_REMARK_LENGTH);
         Date now = new Date();
+        String traceId = newTraceId();
+        String oldStatus = apply.getStatus();
         if (!pass) {
             int rows = second
                     ? applyMapper.reviewNext(id, SECOND, REJECTED, user.getRealname(), now, safeRemark, user.getUsername())
@@ -269,6 +314,11 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
             if (rows == 0) {
                 throw stateChanged();
             }
+            approvalService.record(id, special ? 3 : (second ? 2 : 1), user, "REJECT", safeRemark);
+            stateLogService.record("APPLY", id, oldStatus, "REJECT", REJECTED, user, traceId);
+            auditLogService.record(user, "APPLY_REJECT", "APPLY", id,
+                    applySnapshot(apply, oldStatus), applySnapshot(apply, REJECTED), traceId);
+            reservationService.releaseByBookingId(id);
             return;
         }
 
@@ -282,7 +332,9 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         }
         int num = apply.getNum() == null ? 1 : apply.getNum();
         int total = equipment.getTotalNum() == null ? 1 : equipment.getTotalNum();
-        int occupied = nvl(applyMapper.sumOccupied(apply.getEquipmentId(), apply.getStartTime(), apply.getEndTime(), apply.getId()));
+        int occupied = nvl(reservationService.sumOccupied(
+                EqReservationService.RESOURCE_EQUIPMENT, apply.getEquipmentId(),
+                apply.getStartTime(), apply.getEndTime(), apply.getId()));
         if (occupied + num > total) {
             throw new JeecgBootException("该设备在借用时段已被占用，无法审批通过");
         }
@@ -291,10 +343,11 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         boolean needSecond = !second && (days >= 7 || num >= 5 || needDeptApproval(apply.getApplicantId()));
 
         int rows;
+        String toState = second ? APPROVED : (needSecond ? SECOND : APPROVED);
         if (second) {
             rows = applyMapper.reviewNext(id, SECOND, APPROVED, user.getRealname(), now, safeRemark, user.getUsername());
         } else {
-            rows = applyMapper.reviewFirst(id, PENDING, needSecond ? SECOND : APPROVED,
+            rows = applyMapper.reviewFirst(id, PENDING, toState,
                     user.getRealname(), user.getId(), now, safeRemark, user.getUsername());
         }
         if (rows == 0) {
@@ -307,6 +360,12 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
                     .eq(EqApply::getId, id)
                     .update();
         }
+        approvalService.record(id, special ? 3 : (second ? 2 : 1), user, "APPROVE", safeRemark);
+        stateLogService.record("APPLY", id, oldStatus, second ? "APPROVE_SECOND" : "APPROVE", toState, user, traceId);
+        auditLogService.record(user, special ? "APPLY_APPROVE_SPECIAL" : "APPLY_APPROVE", "APPLY", id,
+                applySnapshot(apply, oldStatus), applySnapshot(apply, toState), traceId);
+        reservationService.sync(EqReservationService.RESOURCE_EQUIPMENT, apply.getEquipmentId(), id,
+                apply.getStartTime(), apply.getEndTime(), num, org.jeecg.modules.eqkernel.entity.EqReservation.CONFIRMED);
     }
 
     @Override
@@ -319,6 +378,7 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         if (apply == null) {
             throw new JeecgBootException("申请单不存在");
         }
+        String traceId = newTraceId();
         if (!APPROVED.equals(apply.getStatus())) {
             throw new JeecgBootException("只有已通过的申请才能登记借出");
         }
@@ -350,6 +410,13 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         record.setSysOrgCode(user.getOrgCode());
         record.setDelFlag(0);
         recordMapper.insert(record);
+
+        stateLogService.record("APPLY", id, APPROVED, "LEND", LENT, user, traceId);
+        stockLedgerService.recordChange(apply.getEquipmentId(), "BORROW_OUT", "APPLY", id, user, equipment, traceId);
+        auditLogService.record(user, "APPLY_LEND", "APPLY", id,
+                applySnapshot(apply, APPROVED), applySnapshot(apply, LENT), traceId);
+        reservationService.sync(EqReservationService.RESOURCE_EQUIPMENT, apply.getEquipmentId(), id,
+                apply.getStartTime(), apply.getEndTime(), num, org.jeecg.modules.eqkernel.entity.EqReservation.ACTIVE);
     }
 
     @Override
@@ -362,10 +429,17 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         if (apply == null) {
             throw new JeecgBootException("申请单不存在");
         }
+        String traceId = newTraceId();
+        String oldStatus = apply.getStatus();
         if (!LENT.equals(apply.getStatus()) && !OVERDUE.equals(apply.getStatus())) {
             throw new JeecgBootException("只有已借出或已超期的申请才能登记归还");
         }
         Date now = new Date();
+        // 先锁设备行，再 CAS 申请状态：报废/盘点也先锁设备行，保证“归还回补”和“数量重算”串行
+        if (equipmentMapper.lockById(apply.getEquipmentId()) == null) {
+            throw new JeecgBootException("归还失败：设备记录已不存在，请联系设备管理员核对库存后重试");
+        }
+        EqEquipment equipmentBefore = equipmentMapper.selectById(apply.getEquipmentId());
         // 先 CAS 改状态，重复提交只有一个请求能成功，避免库存回补两次
         int rows = applyMapper.casStatus(id, apply.getStatus(), RETURNED, user.getUsername());
         if (rows == 0) {
@@ -396,6 +470,11 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
             // 设备行已不存在：必须回滚，否则单据已是“已归还”而库存永久少一台
             throw new JeecgBootException("归还失败：设备记录已不存在，请联系设备管理员核对库存后重试");
         }
+        stateLogService.record("APPLY", id, oldStatus, "RETURN", RETURNED, user, traceId);
+        stockLedgerService.recordChange(apply.getEquipmentId(), "RETURN", "APPLY", id, user, equipmentBefore, traceId);
+        auditLogService.record(user, "APPLY_RETURN", "APPLY", id,
+                applySnapshot(apply, oldStatus), applySnapshot(apply, RETURNED), traceId);
+        reservationService.releaseByBookingId(id);
     }
 
     @Override
@@ -414,10 +493,16 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         if (!PENDING.equals(apply.getStatus()) && !SECOND.equals(apply.getStatus()) && !APPROVED.equals(apply.getStatus())) {
             throw new JeecgBootException("只有待审批、待二级审批或已通过的申请可以取消");
         }
-        int rows = applyMapper.casStatus(id, apply.getStatus(), CANCELED, user.getUsername());
+        String oldStatus = apply.getStatus();
+        String traceId = newTraceId();
+        int rows = applyMapper.casStatus(id, oldStatus, CANCELED, user.getUsername());
         if (rows == 0) {
             throw stateChanged();
         }
+        stateLogService.record("APPLY", id, oldStatus, "CANCEL", CANCELED, user, traceId);
+        auditLogService.record(user, "APPLY_CANCEL", "APPLY", id,
+                applySnapshot(apply, oldStatus), applySnapshot(apply, CANCELED), traceId);
+        reservationService.releaseByBookingId(id);
     }
 
     @Override
@@ -436,6 +521,9 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         if (!APPROVED.equals(apply.getStatus()) && !LENT.equals(apply.getStatus())) {
             throw new JeecgBootException("只有已通过或已借出的申请可以续借");
         }
+        String oldStatus = apply.getStatus();
+        Date oldEndTime = apply.getEndTime();
+        String traceId = newTraceId();
         if (newEndTime == null || !newEndTime.after(apply.getEndTime())) {
             throw new JeecgBootException("续借后的结束时间必须晚于原结束时间");
         }
@@ -458,7 +546,9 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         int num = apply.getNum() == null ? 1 : apply.getNum();
         int total = equipment.getTotalNum() == null ? 1 : equipment.getTotalNum();
         // 只检查新增的 [原结束时间, 新结束时间] 区间，原时段已被本单独占
-        int occupied = nvl(applyMapper.sumOccupied(apply.getEquipmentId(), apply.getEndTime(), newEndTime, apply.getId()));
+        int occupied = nvl(reservationService.sumOccupied(
+                EqReservationService.RESOURCE_EQUIPMENT, apply.getEquipmentId(),
+                apply.getEndTime(), newEndTime, apply.getId()));
         if (occupied + num > total) {
             throw new JeecgBootException("原时段之后已有其他借用，无法续借");
         }
@@ -469,19 +559,21 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         if (applyMapper.renewEndTime(id, apply.getStatus(), newEndTime, user.getUsername()) == 0) {
             throw stateChanged();
         }
-        // 续借留痕：写一条通知，申请人可在通知列表看到“续借成功”和新到期时间
-        EqNotice notice = new EqNotice();
-        notice.setApplyId(apply.getId());
-        notice.setUserId(apply.getApplicantId() != null ? apply.getApplicantId() : apply.getCreateBy());
-        notice.setTitle("设备借用续借成功");
-        notice.setContent("【" + apply.getEquipmentName() + "】已续借，新的应归还时间为 "
-                + formatMinute(newEndTime) + "。");
-        notice.setIsRead("0");
-        notice.setCreateBy(user.getUsername());
-        notice.setCreateTime(new Date());
-        notice.setSysOrgCode(apply.getSysOrgCode());
-        notice.setDelFlag(0);
-        noticeMapper.insert(notice);
+        // 续借通知走发件箱，业务事务只写事件，异步投递
+        outboxService.publishNotice(apply.getId(),
+                apply.getApplicantId() != null ? apply.getApplicantId() : apply.getCreateBy(),
+                "设备借用续借成功",
+                "【" + apply.getEquipmentName() + "】已续借，新的应归还时间为 "
+                        + formatMinute(newEndTime) + "。",
+                apply.getSysOrgCode());
+        stateLogService.record("APPLY", id, oldStatus, "RENEW", oldStatus, user, traceId);
+        auditLogService.record(user, "APPLY_RENEW", "APPLY", id,
+                applySnapshot(apply, oldStatus, oldEndTime), applySnapshot(apply, oldStatus, newEndTime), traceId);
+        reservationService.sync(EqReservationService.RESOURCE_EQUIPMENT, apply.getEquipmentId(), id,
+                apply.getStartTime(), newEndTime, num,
+                LENT.equals(oldStatus)
+                        ? org.jeecg.modules.eqkernel.entity.EqReservation.ACTIVE
+                        : org.jeecg.modules.eqkernel.entity.EqReservation.CONFIRMED);
     }
 
     @Override
@@ -497,6 +589,7 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         if (CANCELED.equals(apply.getStatus())) {
             throw new JeecgBootException("已取消的申请不能补录意见");
         }
+        String oldRemark = apply.getApproveRemark();
         String safeRemark = remark == null ? "" : remark.trim();
         if (safeRemark.isEmpty()) {
             throw new JeecgBootException("请填写审批意见");
@@ -520,7 +613,20 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         }
         apply.setUpdateBy(user.getUsername());
         apply.setUpdateTime(new Date());
-        this.updateById(apply);
+        // 只更新意见字段，并用当前状态做 CAS，避免把并发审批后的状态覆盖回旧值
+        EqApply patch = new EqApply()
+                .setApproveRemark(apply.getApproveRemark())
+                .setUpdateBy(apply.getUpdateBy())
+                .setUpdateTime(apply.getUpdateTime());
+        boolean updated = this.update(patch, new QueryWrapper<EqApply>()
+                .eq("id", id).eq("status", apply.getStatus()));
+        if (!updated) {
+            throw stateChanged();
+        }
+        auditLogService.record(user, "APPLY_REMARK", "APPLY", id,
+                applySnapshot(apply, apply.getStatus(), apply.getEndTime(), oldRemark),
+                applySnapshot(apply, apply.getStatus(), apply.getEndTime(), apply.getApproveRemark()),
+                newTraceId());
     }
 
     @Override
@@ -738,6 +844,24 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         if (apply.getPurpose() != null && apply.getPurpose().length() > MAX_PURPOSE_LENGTH) {
             throw new JeecgBootException("用途说明不能超过 " + MAX_PURPOSE_LENGTH + " 字");
         }
+        // 校外人员/校友必须登记校内担保人，审批时据此追溯责任
+        if (needGuarantor(applicantId)) {
+            if (apply.getGuarantorName() == null || apply.getGuarantorName().trim().isEmpty()) {
+                throw new JeecgBootException("校外人员/校友借用必须填写校内担保人姓名");
+            }
+            if (apply.getGuarantorName().trim().length() > 50) {
+                throw new JeecgBootException("担保人姓名不能超过 50 字");
+            }
+            String phone = apply.getGuarantorPhone() == null ? "" : apply.getGuarantorPhone().trim();
+            if (!phone.matches("^1[3-9]\\d{9}$")) {
+                throw new JeecgBootException("请填写正确的担保人手机号");
+            }
+            apply.setGuarantorName(apply.getGuarantorName().trim());
+            apply.setGuarantorPhone(phone);
+            if (apply.getGuarantorDept() != null && apply.getGuarantorDept().trim().length() > 100) {
+                throw new JeecgBootException("担保人单位不能超过 100 字");
+            }
+        }
         int num = apply.getNum() == null ? 1 : apply.getNum();
         if (num <= 0) {
             throw new JeecgBootException("借用数量必须大于 0");
@@ -755,7 +879,8 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
         if (total <= 0) {
             throw new JeecgBootException("设备总数量配置异常，请联系设备管理员");
         }
-        int occupied = nvl(applyMapper.sumOccupied(apply.getEquipmentId(),
+        int occupied = nvl(reservationService.sumOccupied(
+                EqReservationService.RESOURCE_EQUIPMENT, apply.getEquipmentId(),
                 apply.getStartTime(), apply.getEndTime(), excludeId));
         int usable = Math.max(total - occupied, 0);
         if (num > usable) {
@@ -808,6 +933,16 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
     private boolean needDeptApproval(String userId) {
         for (EqRoleRule rule : rulesOf(userId)) {
             if (rule.getNeedDeptApproval() != null && rule.getNeedDeptApproval() == 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 当前用户是否被角色规则要求登记校内担保人 */
+    private boolean needGuarantor(String userId) {
+        for (EqRoleRule rule : rulesOf(userId)) {
+            if (rule.getNeedGuarantor() != null && rule.getNeedGuarantor() == 1) {
                 return true;
             }
         }
@@ -878,6 +1013,33 @@ public class EqApplyServiceImpl extends ServiceImpl<EqApplyMapper, EqApply> impl
 
     private JeecgBootException stateChanged() {
         return new JeecgBootException("单据状态已变更，请刷新后重试");
+    }
+
+    private String newTraceId() {
+        return UUID.randomUUID().toString().replace("-", "");
+    }
+
+    private Map<String, Object> applySnapshot(EqApply apply, String status) {
+        return applySnapshot(apply, status, apply.getEndTime(), apply.getApproveRemark());
+    }
+
+    private Map<String, Object> applySnapshot(EqApply apply, String status, Date endTime) {
+        return applySnapshot(apply, status, endTime, apply.getApproveRemark());
+    }
+
+    private Map<String, Object> applySnapshot(EqApply apply, String status, Date endTime, String approveRemark) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("id", apply.getId());
+        snapshot.put("status", status);
+        snapshot.put("equipmentId", apply.getEquipmentId());
+        snapshot.put("num", apply.getNum());
+        snapshot.put("applicantId", apply.getApplicantId());
+        snapshot.put("approver", apply.getApprover());
+        snapshot.put("endTime", endTime);
+        snapshot.put("approveRemark", approveRemark);
+        snapshot.put("updateBy", apply.getUpdateBy());
+        snapshot.put("updateTime", apply.getUpdateTime());
+        return snapshot;
     }
 
     private int nvl(Integer value) {

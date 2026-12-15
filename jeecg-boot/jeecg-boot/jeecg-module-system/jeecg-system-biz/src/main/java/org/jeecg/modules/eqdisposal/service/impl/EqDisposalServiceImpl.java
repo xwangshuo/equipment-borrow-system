@@ -2,6 +2,9 @@ package org.jeecg.modules.eqdisposal.service.impl;
 
 import java.time.format.DateTimeFormatter;
 import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.jeecg.common.exception.JeecgBootException;
@@ -14,6 +17,9 @@ import org.jeecg.modules.eqdisposal.mapper.EqDisposalMapper;
 import org.jeecg.modules.eqdisposal.service.IEqDisposalService;
 import org.jeecg.modules.eqequipment.entity.EqEquipment;
 import org.jeecg.modules.eqequipment.service.IEqEquipmentService;
+import org.jeecg.modules.eqkernel.service.EqAuditLogService;
+import org.jeecg.modules.eqkernel.service.EqStateLogService;
+import org.jeecg.modules.eqkernel.service.EqStockLedgerService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,7 +44,6 @@ public class EqDisposalServiceImpl extends ServiceImpl<EqDisposalMapper, EqDispo
     private static final String PENDING = EqDisposalStatus.PENDING;
     private static final String APPROVED = EqDisposalStatus.APPROVED;
     private static final String REJECTED = EqDisposalStatus.REJECTED;
-    private static final String DISPOSED = EqDisposalStatus.DISPOSED;
     private static final DateTimeFormatter NO_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
     @Autowired
@@ -47,6 +52,12 @@ public class EqDisposalServiceImpl extends ServiceImpl<EqDisposalMapper, EqDispo
     private IEqEquipmentService equipmentService;
     @Autowired
     private IEqApplyService eqApplyService;
+    @Autowired
+    private EqStateLogService stateLogService;
+    @Autowired
+    private EqAuditLogService auditLogService;
+    @Autowired
+    private EqStockLedgerService stockLedgerService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -108,13 +119,18 @@ public class EqDisposalServiceImpl extends ServiceImpl<EqDisposalMapper, EqDispo
         if (!PENDING.equals(db.getStatus())) {
             throw new JeecgBootException("只有待鉴定的报废单可以鉴定");
         }
-        db.setStatus(pass ? APPROVED : REJECTED);
-        db.setAppraiser(user.getRealname());
-        db.setAppraiseTime(new Date());
-        db.setApproveRemark(remark == null ? "" : remark);
-        db.setUpdateBy(user.getUsername());
-        db.setUpdateTime(new Date());
-        this.updateById(db);
+        String oldStatus = db.getStatus();
+        String toState = pass ? APPROVED : REJECTED;
+        String traceId = newTraceId();
+        Date now = new Date();
+        int rows = disposalMapper.markAppraised(id, toState, user.getRealname(), now,
+                remark == null ? "" : remark, user.getUsername());
+        if (rows == 0) {
+            throw new JeecgBootException("报废单状态已变更，请刷新后重试");
+        }
+        stateLogService.record("DISPOSAL", id, oldStatus, "APPRAISE", toState, user, traceId);
+        auditLogService.record(user, "DISPOSAL_APPRAISE", "DISPOSAL", id,
+                disposalSnapshot(db, oldStatus), disposalSnapshot(db, toState), traceId);
     }
 
     @Override
@@ -125,11 +141,14 @@ public class EqDisposalServiceImpl extends ServiceImpl<EqDisposalMapper, EqDispo
         if (!APPROVED.equals(db.getStatus())) {
             throw new JeecgBootException("只有已批准的报废单可以处置");
         }
-        int onLoan = eqApplyService.countOnLoan(db.getEquipmentId());
-        EqEquipment equipment = equipmentService.getById(db.getEquipmentId());
+        String oldStatus = db.getStatus();
+        String traceId = newTraceId();
+        // 先锁设备行，再读在借数：归还/盘点/借出都按同一把锁串行，避免按旧在借数重算可用量
+        EqEquipment equipment = equipmentService.lockAndGet(db.getEquipmentId());
         if (equipment == null) {
             throw new JeecgBootException("设备不存在或已删除，报废无法完成");
         }
+        int onLoan = eqApplyService.countOnLoan(db.getEquipmentId());
         int total = equipment.getTotalNum() == null ? 0 : equipment.getTotalNum();
         int disposable = EqBizRules.disposable(total, onLoan);
         if (db.getNum() == null || db.getNum() <= 0) {
@@ -139,16 +158,20 @@ public class EqDisposalServiceImpl extends ServiceImpl<EqDisposalMapper, EqDispo
         if (db.getNum() > disposable) {
             throw new JeecgBootException("当前在借 " + onLoan + " 台，最多可处置 " + disposable + " 台，请先催还后再处置");
         }
+        // 先锁设备行，再 CAS 报废单状态：重复提交只有一个请求能进入扣减
+        int disposed = disposalMapper.markDisposed(db.getId(), user.getUsername());
+        if (disposed == 0) {
+            throw new JeecgBootException("报废单已处置或状态已变化，请刷新后重试");
+        }
         int updated = disposalMapper.deductTotal(db.getEquipmentId(), db.getNum(), onLoan);
         if (updated == 0) {
             throw new JeecgBootException("设备不存在，报废无法完成");
         }
         disposalMapper.markScrapped(db.getEquipmentId());
-        db.setStatus(DISPOSED);
-        db.setFinishTime(new Date());
-        db.setUpdateBy(user.getUsername());
-        db.setUpdateTime(new Date());
-        this.updateById(db);
+        stateLogService.record("DISPOSAL", id, oldStatus, "DISPOSE", EqDisposalStatus.DISPOSED, user, traceId);
+        stockLedgerService.recordChange(db.getEquipmentId(), "DISPOSAL", "DISPOSAL", id, user, equipment, traceId);
+        auditLogService.record(user, "DISPOSAL_DISPOSE", "DISPOSAL", id,
+                disposalSnapshot(db, oldStatus), disposalSnapshot(db, EqDisposalStatus.DISPOSED), traceId);
     }
 
     private EqDisposal requireDisposal(String id) {
@@ -163,6 +186,21 @@ public class EqDisposalServiceImpl extends ServiceImpl<EqDisposalMapper, EqDispo
         if (user == null) {
             throw new JeecgBootException("登录状态已失效，请重新登录");
         }
+    }
+
+    private String newTraceId() {
+        return UUID.randomUUID().toString().replace("-", "");
+    }
+
+    private Map<String, Object> disposalSnapshot(EqDisposal disposal, String status) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("id", disposal.getId());
+        snapshot.put("status", status);
+        snapshot.put("equipmentId", disposal.getEquipmentId());
+        snapshot.put("num", disposal.getNum());
+        snapshot.put("appraiser", disposal.getAppraiser());
+        snapshot.put("approveRemark", disposal.getApproveRemark());
+        return snapshot;
     }
 
     private String nextNo() {

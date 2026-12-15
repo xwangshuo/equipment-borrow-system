@@ -3,7 +3,10 @@ package org.jeecg.modules.eqstocktake.service.impl;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.jeecg.common.exception.JeecgBootException;
@@ -11,6 +14,9 @@ import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.modules.eqapply.service.IEqApplyService;
 import org.jeecg.modules.eqequipment.entity.EqEquipment;
 import org.jeecg.modules.eqequipment.service.IEqEquipmentService;
+import org.jeecg.modules.eqkernel.service.EqAuditLogService;
+import org.jeecg.modules.eqkernel.service.EqStateLogService;
+import org.jeecg.modules.eqkernel.service.EqStockLedgerService;
 import org.jeecg.modules.eqstocktake.entity.EqStocktake;
 import org.jeecg.modules.eqstocktake.entity.EqStocktakeItem;
 import org.jeecg.modules.eqstocktake.mapper.EqStocktakeItemMapper;
@@ -50,6 +56,12 @@ public class EqStocktakeServiceImpl extends ServiceImpl<EqStocktakeMapper, EqSto
     private IEqEquipmentService equipmentService;
     @Autowired
     private IEqApplyService eqApplyService;
+    @Autowired
+    private EqStateLogService stateLogService;
+    @Autowired
+    private EqAuditLogService auditLogService;
+    @Autowired
+    private EqStockLedgerService stockLedgerService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -169,31 +181,48 @@ public class EqStocktakeServiceImpl extends ServiceImpl<EqStocktakeMapper, EqSto
         if (!RUNNING.equals(task.getStatus())) {
             throw new JeecgBootException("盘点已完成");
         }
+        String oldStatus = task.getStatus();
+        String traceId = UUID.randomUUID().toString().replace("-", "");
         List<EqStocktakeItem> items = listItems(stocktakeId);
         int unchecked = 0;
-        int normal = 0;
-        int profit = 0;
-        int loss = 0;
         for (EqStocktakeItem item : items) {
             if ("0".equals(item.getResult()) || item.getActualNum() == null) {
                 unchecked++;
-                continue;
-            }
-            int diff = item.getDiffNum() == null ? 0 : item.getDiffNum();
-            if (diff == 0) {
-                normal++;
-            } else if (diff > 0) {
-                profit++;
-            } else {
-                loss++;
-            }
-            if (diff != 0) {
-                int onLoan = eqApplyService.countOnLoan(item.getEquipmentId());
-                itemMapper.adjustTotal(item.getEquipmentId(), diff, onLoan);
             }
         }
         if (unchecked > 0) {
             throw new JeecgBootException("还有 " + unchecked + " 项资产未录入实盘数量，不能完成盘点");
+        }
+
+        int normal = 0;
+        int profit = 0;
+        int loss = 0;
+        for (EqStocktakeItem item : items) {
+            int diff = item.getDiffNum() == null ? 0 : item.getDiffNum();
+            if (diff == 0) {
+                normal++;
+                continue;
+            }
+            if (diff > 0) {
+                profit++;
+            } else {
+                loss++;
+            }
+            // 先锁设备行，再读总量/在借数：与借出、归还、报废使用同一把锁，避免盘亏把总量压到在借数以下
+            EqEquipment equipment = equipmentService.lockAndGet(item.getEquipmentId());
+            if (equipment == null) {
+                throw new JeecgBootException("盘点设备不存在或已删除：" + item.getEquipmentId());
+            }
+            int total = equipment.getTotalNum() == null ? 0 : equipment.getTotalNum();
+            int onLoan = eqApplyService.countOnLoan(item.getEquipmentId());
+            int newTotal = total + diff;
+            if (newTotal < 0 || newTotal < onLoan) {
+                throw new JeecgBootException("设备[" + equipment.getEquipmentName() + "]盘亏后总量 "
+                        + newTotal + " 台，低于当前在借 " + onLoan + " 台；请先催还或修正实盘数");
+            }
+            itemMapper.adjustTotal(item.getEquipmentId(), diff, onLoan);
+            stockLedgerService.recordChange(item.getEquipmentId(), diff > 0 ? "STOCK_GAIN" : "STOCK_LOSS",
+                    "STOCKTAKE", stocktakeId, user, equipment, traceId);
         }
         Date now = new Date();
         task.setStatus(FINISHED);
@@ -205,7 +234,13 @@ public class EqStocktakeServiceImpl extends ServiceImpl<EqStocktakeMapper, EqSto
         task.setFinishTime(now);
         task.setUpdateBy(user.getUsername());
         task.setUpdateTime(now);
-        this.updateById(task);
+        // CAS 收口：两个并发“完成”只有一个能写入，另一个回滚已做的库存调整
+        if (stocktakeMapper.casFinish(task) == 0) {
+            throw new JeecgBootException("盘点已完成，请勿重复提交");
+        }
+        stateLogService.record("STOCKTAKE", stocktakeId, oldStatus, "FINISH", FINISHED, user, traceId);
+        auditLogService.record(user, "STOCKTAKE_FINISH", "STOCKTAKE", stocktakeId,
+                stocktakeSnapshot(task, oldStatus), stocktakeSnapshot(task, FINISHED), traceId);
     }
 
     private void requireUser(LoginUser user) {
@@ -228,5 +263,17 @@ public class EqStocktakeServiceImpl extends ServiceImpl<EqStocktakeMapper, EqSto
             }
         }
         throw new JeecgBootException("盘点单号生成冲突，请稍后重试");
+    }
+
+    private Map<String, Object> stocktakeSnapshot(EqStocktake task, String status) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("id", task.getId());
+        snapshot.put("status", status);
+        snapshot.put("totalCount", task.getTotalCount());
+        snapshot.put("normalCount", task.getNormalCount());
+        snapshot.put("profitCount", task.getProfitCount());
+        snapshot.put("lossCount", task.getLossCount());
+        snapshot.put("operator", task.getOperator());
+        return snapshot;
     }
 }

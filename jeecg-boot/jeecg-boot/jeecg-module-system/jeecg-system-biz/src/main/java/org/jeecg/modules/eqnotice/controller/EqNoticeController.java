@@ -1,9 +1,13 @@
 package org.jeecg.modules.eqnotice.controller;
 
 import java.util.Arrays;
+import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import java.io.IOException;
 import java.io.UnsupportedEncodingException;
@@ -18,6 +22,8 @@ import org.jeecg.common.system.query.QueryGenerator;
 import org.jeecg.common.system.query.QueryRuleEnum;
 import org.jeecg.common.util.oConvertUtils;
 import org.jeecg.modules.eqnotice.entity.EqNotice;
+import org.jeecg.modules.eqnotice.entity.EqNoticeRead;
+import org.jeecg.modules.eqnotice.mapper.EqNoticeReadMapper;
 import org.jeecg.modules.eqnotice.service.IEqNoticeService;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
@@ -55,6 +61,8 @@ import org.apache.shiro.authz.annotation.RequiresPermissions;
 public class EqNoticeController extends JeecgController<EqNotice, IEqNoticeService> {
 	@Autowired
 	private IEqNoticeService eqNoticeService;
+	@Autowired
+	private EqNoticeReadMapper noticeReadMapper;
 	
 	/**
 	 * 分页列表查询
@@ -77,6 +85,9 @@ public class EqNoticeController extends JeecgController<EqNotice, IEqNoticeServi
 		// 标题按关键字模糊查：原来走精确匹配，输入“超期”一条都搜不到
 		String titleKeyword = eqNotice.getTitle();
 		eqNotice.setTitle(null);
+		// 阅读状态不能只查 eq_notice.is_read：全员公告的已读在 eq_notice_read 明细里
+		String readFilter = eqNotice.getIsRead();
+		eqNotice.setIsRead(null);
         QueryWrapper<EqNotice> queryWrapper = QueryGenerator.initQueryWrapper(eqNotice, req.getParameterMap());
 		if (oConvertUtils.isNotEmpty(titleKeyword)) {
 			queryWrapper.like("title", titleKeyword.trim());
@@ -89,10 +100,41 @@ public class EqNoticeController extends JeecgController<EqNotice, IEqNoticeServi
 		if (!canSeeAll()) {
 			queryWrapper.and(w -> w.eq("user_id", loginUser.getId()).or().isNull("user_id"));
 		}
+		if ("0".equals(readFilter)) {
+			// 未读：指定给我的未读，或全员公告里没有我的已读明细
+			queryWrapper.and(w -> w.and(t -> t.isNotNull("user_id").eq("is_read", "0"))
+					.or(t -> t.isNull("user_id")
+							.apply("NOT EXISTS (SELECT 1 FROM eq_notice_read r WHERE r.notice_id = eq_notice.id AND r.user_id = {0})", loginUser.getId())));
+		} else if ("1".equals(readFilter)) {
+			queryWrapper.and(w -> w.and(t -> t.isNotNull("user_id").eq("is_read", "1"))
+					.or(t -> t.isNull("user_id")
+							.apply("EXISTS (SELECT 1 FROM eq_notice_read r WHERE r.notice_id = eq_notice.id AND r.user_id = {0})", loginUser.getId())));
+		}
 		queryWrapper.orderByDesc("create_time");
 		Page<EqNotice> page = new Page<EqNotice>(pageNo, pageSize);
 		IPage<EqNotice> pageList = eqNoticeService.page(page, queryWrapper);
+		fillReadState(pageList.getRecords(), loginUser);
 		return Result.OK(pageList);
+	}
+
+	/** 全员公告在 eq_notice 里只有一条共享记录，已读状态按 eq_notice_read 回填到当前用户 */
+	private void fillReadState(List<EqNotice> records, LoginUser loginUser) {
+		if (records == null || records.isEmpty() || loginUser == null) {
+			return;
+		}
+		List<String> broadcastIds = records.stream()
+				.filter(n -> n.getUserId() == null && n.getId() != null)
+				.map(EqNotice::getId)
+				.collect(Collectors.toList());
+		if (broadcastIds.isEmpty()) {
+			return;
+		}
+		Set<String> readIds = new HashSet<>(noticeReadMapper.listReadNoticeIds(loginUser.getId(), broadcastIds));
+		for (EqNotice notice : records) {
+			if (notice.getUserId() == null) {
+				notice.setIsRead(readIds.contains(notice.getId()) ? "1" : "0");
+			}
+		}
 	}
 	
 	/**
@@ -151,9 +193,52 @@ public class EqNoticeController extends JeecgController<EqNotice, IEqNoticeServi
 				&& !notice.getUserId().equals(loginUser.getId())) {
 			return Result.error("只能操作自己的通知");
 		}
-		notice.setIsRead("1");
-		eqNoticeService.updateById(notice);
+		if (noticeReadMapper.countRead(id, loginUser.getId()) == 0) {
+			EqNoticeRead read = new EqNoticeRead()
+					.setId(UUID.randomUUID().toString().replace("-", ""))
+					.setNoticeId(id)
+					.setUserId(loginUser.getId())
+					.setReadTime(new Date());
+			noticeReadMapper.insert(read);
+		}
+		// 指定接收人的通知仍保留单条 is_read；全员公告不能用共享字段标记，否则一人已读全员已读
+		if (notice.getUserId() != null) {
+			notice.setIsRead("1");
+			eqNoticeService.updateById(notice);
+		}
 		return Result.OK("已标记为已读");
+	}
+
+	/**
+	 * 通知已读统计：指定接收人按 1 人计算，全员公告按启用用户数计算
+	 */
+	@Operation(summary="eq_notice-已读统计")
+	@GetMapping(value = "/readStats")
+	public Result<Map<String, Object>> readStats(@RequestParam(name="noticeId") String noticeId) {
+		LoginUser loginUser = (LoginUser) SecurityUtils.getSubject().getPrincipal();
+		if (loginUser == null) {
+			return Result.error("未登录或登录已过期");
+		}
+		if (!canManageNotices()) {
+			return Result.error("无权查看已读统计");
+		}
+		EqNotice notice = eqNoticeService.getById(noticeId);
+		if (notice == null) {
+			return Result.error("未找到对应通知");
+		}
+		int total = notice.getUserId() == null ? noticeReadMapper.countActiveUsers() : 1;
+		int read = noticeReadMapper.countReaders(noticeId);
+		if (notice.getUserId() != null && read == 0 && "1".equals(notice.getIsRead())) {
+			read = 1;
+		}
+		read = Math.min(read, total);
+		Map<String, Object> data = new HashMap<>();
+		data.put("noticeId", noticeId);
+		data.put("total", total);
+		data.put("read", read);
+		data.put("unread", Math.max(total - read, 0));
+		data.put("rate", total == 0 ? 0 : Math.round(read * 100.0 / total));
+		return Result.OK(data);
 	}
 
 	/**
@@ -266,6 +351,15 @@ public class EqNoticeController extends JeecgController<EqNotice, IEqNoticeServi
 				|| subject.isPermitted("eqnotice:eq_notice:edit")
 				|| subject.isPermitted("eqnotice:eq_notice:delete")
 				|| subject.isPermitted("eqnotice:eq_notice:exportXls")
+				|| subject.isPermitted("eqnotice:eq_notice:manageAll");
+	}
+
+	/** 通知管理员：能发布/编辑/删除，才允许查看全量已读统计 */
+	private boolean canManageNotices() {
+		org.apache.shiro.subject.Subject subject = SecurityUtils.getSubject();
+		return subject.isPermitted("eqnotice:eq_notice:add")
+				|| subject.isPermitted("eqnotice:eq_notice:edit")
+				|| subject.isPermitted("eqnotice:eq_notice:delete")
 				|| subject.isPermitted("eqnotice:eq_notice:manageAll");
 	}
 

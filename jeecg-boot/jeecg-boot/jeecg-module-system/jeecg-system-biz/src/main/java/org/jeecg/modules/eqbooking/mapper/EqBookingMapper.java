@@ -4,6 +4,7 @@ import java.util.Date;
 
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 import org.jeecg.modules.eqbooking.entity.EqBooking;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
@@ -33,4 +34,9 @@ public interface EqBookingMapper extends BaseMapper<EqBooking> {
                       @Param("startTime") Date startTime,
                       @Param("endTime") Date endTime,
                       @Param("excludeId") String excludeId);
+
+    /** 把“已通过但未签到、且已过结束时间”的预约置为已爽约；返回影响行数 */
+    @Update("UPDATE eq_booking SET status = '6', update_time = NOW() " +
+            "WHERE del_flag = 0 AND status = '1' AND checkin_time IS NULL AND end_time < NOW()")
+    int markNoShow();
 }

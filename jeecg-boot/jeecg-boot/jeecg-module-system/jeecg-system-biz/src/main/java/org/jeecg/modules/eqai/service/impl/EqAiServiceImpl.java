@@ -109,7 +109,7 @@ public class EqAiServiceImpl implements IEqAiService {
 
         if (isGreeting(lower)) {
             return build("greeting",
-                    "我是实验室资源平台的智能助手，可以查设备可借数量、场地空闲时段、耗材余量，也能答借用、报废、盘点的规则。试试直接问“示波器还有几台能借”。",
+                    "我是 LabShare Platform 的智能助手，可以查设备可借数量、场地空闲时段、耗材余量，也能答借用、报废、盘点的规则。试试直接问“示波器还有几台能借”。",
                     Collections.emptyList(), defaultSuggestions());
         }
         if (containsAny(lower, "统计", "概览", "多少台", "总数", "运营", "整体", "汇总")) {
@@ -136,7 +136,7 @@ public class EqAiServiceImpl implements IEqAiService {
         if (containsAny(lower, "需要什么设备", "要哪些设备", "用什么设备", "推荐设备", "搭", "组建", "做什么实验", "清单")) {
             return recommend(q, lower);
         }
-        if (containsAny(lower, "能借", "可借", "还有", "几台", "库存", "余量", "多少")) {
+        if (containsAny(lower, "能借", "可借", "还有", "还剩", "剩余", "剩几", "几台", "库存", "库存量", "余量", "多少", "能不能借")) {
             return equipment(lower);
         }
         Map<String, Object> eq = equipment(lower);

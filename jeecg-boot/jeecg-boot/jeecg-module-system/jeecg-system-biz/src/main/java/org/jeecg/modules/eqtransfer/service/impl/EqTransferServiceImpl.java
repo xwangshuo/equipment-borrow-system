@@ -2,12 +2,17 @@ package org.jeecg.modules.eqtransfer.service.impl;
 
 import java.time.format.DateTimeFormatter;
 import java.util.Date;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 import org.jeecg.common.exception.JeecgBootException;
 import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.modules.eqequipment.entity.EqEquipment;
 import org.jeecg.modules.eqequipment.service.IEqEquipmentService;
+import org.jeecg.modules.eqkernel.service.EqAuditLogService;
+import org.jeecg.modules.eqkernel.service.EqStateLogService;
 import org.jeecg.modules.eqtransfer.entity.EqTransfer;
 import org.jeecg.modules.eqtransfer.mapper.EqTransferMapper;
 import org.jeecg.modules.eqtransfer.service.IEqTransferService;
@@ -42,6 +47,10 @@ public class EqTransferServiceImpl extends ServiceImpl<EqTransferMapper, EqTrans
     private EqTransferMapper transferMapper;
     @Autowired
     private IEqEquipmentService equipmentService;
+    @Autowired
+    private EqStateLogService stateLogService;
+    @Autowired
+    private EqAuditLogService auditLogService;
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -98,13 +107,25 @@ public class EqTransferServiceImpl extends ServiceImpl<EqTransferMapper, EqTrans
         if (!PENDING.equals(db.getStatus())) {
             throw new JeecgBootException("只有待审批的调拨单可以审批");
         }
-        db.setStatus(pass ? APPROVED : REJECTED);
-        db.setApprover(user.getRealname());
-        db.setApproveTime(new Date());
-        db.setApproveRemark(remark == null ? "" : remark);
-        db.setUpdateBy(user.getUsername());
-        db.setUpdateTime(new Date());
-        this.updateById(db);
+        String oldStatus = db.getStatus();
+        String toState = pass ? APPROVED : REJECTED;
+        String traceId = UUID.randomUUID().toString().replace("-", "");
+        Date now = new Date();
+        EqTransfer patch = new EqTransfer()
+                .setStatus(toState)
+                .setApprover(user.getRealname())
+                .setApproveTime(now)
+                .setApproveRemark(remark == null ? "" : remark)
+                .setUpdateBy(user.getUsername())
+                .setUpdateTime(now);
+        boolean updated = this.update(patch, new QueryWrapper<EqTransfer>()
+                .eq("id", id).eq("status", PENDING));
+        if (!updated) {
+            throw new JeecgBootException("调拨单状态已变更，请刷新后重试");
+        }
+        stateLogService.record("TRANSFER", id, oldStatus, "APPROVE", toState, user, traceId);
+        auditLogService.record(user, "TRANSFER_APPROVE", "TRANSFER", id,
+                transferSnapshot(db, oldStatus), transferSnapshot(db, toState), traceId);
     }
 
     @Override
@@ -115,16 +136,27 @@ public class EqTransferServiceImpl extends ServiceImpl<EqTransferMapper, EqTrans
         if (!APPROVED.equals(db.getStatus())) {
             throw new JeecgBootException("只有已通过的调拨单可以经办完成");
         }
+        String oldStatus = db.getStatus();
+        String traceId = UUID.randomUUID().toString().replace("-", "");
         int updated = transferMapper.updateLocation(db.getEquipmentId(), db.getToLocation());
         if (updated == 0) {
             throw new JeecgBootException("设备不存在，调拨无法完成");
         }
-        db.setStatus(FINISHED);
-        db.setOperator(user.getRealname());
-        db.setFinishTime(new Date());
-        db.setUpdateBy(user.getUsername());
-        db.setUpdateTime(new Date());
-        this.updateById(db);
+        Date now = new Date();
+        EqTransfer patch = new EqTransfer()
+                .setStatus(FINISHED)
+                .setOperator(user.getRealname())
+                .setFinishTime(now)
+                .setUpdateBy(user.getUsername())
+                .setUpdateTime(now);
+        boolean finished = this.update(patch, new QueryWrapper<EqTransfer>()
+                .eq("id", id).eq("status", APPROVED));
+        if (!finished) {
+            throw new JeecgBootException("调拨单状态已变更，请刷新后重试");
+        }
+        stateLogService.record("TRANSFER", id, oldStatus, "FINISH", FINISHED, user, traceId);
+        auditLogService.record(user, "TRANSFER_FINISH", "TRANSFER", id,
+                transferSnapshot(db, oldStatus), transferSnapshot(db, FINISHED), traceId);
     }
 
     private EqTransfer requireTransfer(String id) {
@@ -139,6 +171,18 @@ public class EqTransferServiceImpl extends ServiceImpl<EqTransferMapper, EqTrans
         if (user == null) {
             throw new JeecgBootException("登录状态已失效，请重新登录");
         }
+    }
+
+    private Map<String, Object> transferSnapshot(EqTransfer transfer, String status) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("id", transfer.getId());
+        snapshot.put("status", status);
+        snapshot.put("equipmentId", transfer.getEquipmentId());
+        snapshot.put("num", transfer.getNum());
+        snapshot.put("fromLocation", transfer.getFromLocation());
+        snapshot.put("toLocation", transfer.getToLocation());
+        snapshot.put("approver", transfer.getApprover());
+        return snapshot;
     }
 
     private String nextNo() {

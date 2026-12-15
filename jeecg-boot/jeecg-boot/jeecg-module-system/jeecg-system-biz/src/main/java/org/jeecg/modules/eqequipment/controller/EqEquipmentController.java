@@ -12,11 +12,15 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.jeecg.common.api.vo.Result;
 import org.jeecg.common.exception.JeecgBootException;
 import org.jeecg.common.system.query.QueryGenerator;
+import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.common.util.oConvertUtils;
 import org.jeecg.modules.eqapply.service.IEqApplyService;
 import org.jeecg.modules.eqcommon.constant.EqEquipmentStatus;
 import org.jeecg.modules.eqequipment.entity.EqEquipment;
 import org.jeecg.modules.eqequipment.service.IEqEquipmentService;
+import org.jeecg.modules.eqkernel.service.EqAuditLogService;
+import org.jeecg.modules.eqkernel.service.EqStockLedgerService;
+import org.apache.shiro.SecurityUtils;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -26,6 +30,7 @@ import lombok.extern.slf4j.Slf4j;
 
 import org.jeecg.common.system.base.controller.JeecgController;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.servlet.ModelAndView;
 
@@ -49,6 +54,10 @@ public class EqEquipmentController extends JeecgController<EqEquipment, IEqEquip
 	private IEqEquipmentService eqEquipmentService;
 	@Autowired
 	private IEqApplyService eqApplyService;
+	@Autowired
+	private EqStockLedgerService stockLedgerService;
+	@Autowired
+	private EqAuditLogService auditLogService;
 
 	/**
 	 * 分页列表查询
@@ -129,12 +138,14 @@ public class EqEquipmentController extends JeecgController<EqEquipment, IEqEquip
 	@AutoLog(value = "eq_equipment-编辑")
 	@Operation(summary="eq_equipment-编辑")
 	@RequiresPermissions("eqequipment:eq_equipment:edit")
+	@Transactional(rollbackFor = Exception.class)
 	@RequestMapping(value = "/edit", method = {RequestMethod.PUT,RequestMethod.POST})
 	public Result<String> edit(@RequestBody EqEquipment eqEquipment) {
 		if (eqEquipment == null || oConvertUtils.isEmpty(eqEquipment.getId())) {
 			return Result.error("缺少设备ID");
 		}
-		EqEquipment db = eqEquipmentService.getById(eqEquipment.getId());
+		// 锁内重读，避免“编辑总量”与“借出/归还/报废”并发时按旧在借数重算可借量
+		EqEquipment db = eqEquipmentService.lockAndGet(eqEquipment.getId());
 		if (db == null) {
 			return Result.error("设备不存在或已删除");
 		}
@@ -170,6 +181,12 @@ public class EqEquipmentController extends JeecgController<EqEquipment, IEqEquip
 		eqEquipment.setSysOrgCode(db.getSysOrgCode());
 		eqEquipment.setDelFlag(db.getDelFlag());
 		eqEquipmentService.updateById(eqEquipment);
+		LoginUser loginUser = (LoginUser) SecurityUtils.getSubject().getPrincipal();
+		String traceId = java.util.UUID.randomUUID().toString().replace("-", "");
+		stockLedgerService.recordChange(eqEquipment.getId(), "ADJUST", "EQUIPMENT", eqEquipment.getId(),
+				loginUser, db, traceId);
+		auditLogService.record(loginUser, "EQUIPMENT_EDIT", "EQUIPMENT", eqEquipment.getId(),
+				db, eqEquipment, traceId);
 		return Result.OK("编辑成功!");
 	}
 	

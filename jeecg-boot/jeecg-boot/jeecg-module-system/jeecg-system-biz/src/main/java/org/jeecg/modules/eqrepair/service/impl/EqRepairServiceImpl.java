@@ -2,7 +2,10 @@ package org.jeecg.modules.eqrepair.service.impl;
 
 import java.math.BigDecimal;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 
 import org.jeecg.common.exception.JeecgBootException;
 import org.jeecg.common.system.vo.LoginUser;
@@ -10,8 +13,10 @@ import org.jeecg.modules.eqapply.entity.EqApply;
 import org.jeecg.modules.eqapply.mapper.EqApplyMapper;
 import org.jeecg.modules.eqequipment.entity.EqEquipment;
 import org.jeecg.modules.eqequipment.mapper.EqEquipmentMapper;
-import org.jeecg.modules.eqnotice.entity.EqNotice;
-import org.jeecg.modules.eqnotice.mapper.EqNoticeMapper;
+import org.jeecg.modules.eqkernel.service.EqAuditLogService;
+import org.jeecg.modules.eqkernel.service.EqOutboxService;
+import org.jeecg.modules.eqkernel.service.EqStateLogService;
+import org.jeecg.modules.eqkernel.service.EqStockLedgerService;
 import org.jeecg.modules.eqrepair.entity.EqRepair;
 import org.jeecg.modules.eqrepair.mapper.EqRepairMapper;
 import org.jeecg.modules.eqrepair.service.IEqRepairService;
@@ -39,7 +44,13 @@ public class EqRepairServiceImpl extends ServiceImpl<EqRepairMapper, EqRepair> i
     @Autowired
     private EqEquipmentMapper equipmentMapper;
     @Autowired
-    private EqNoticeMapper noticeMapper;
+    private EqStateLogService stateLogService;
+    @Autowired
+    private EqAuditLogService auditLogService;
+    @Autowired
+    private EqStockLedgerService stockLedgerService;
+    @Autowired
+    private EqOutboxService outboxService;
 
     /**
      * 维修建档：统一由服务端落状态与日期，并把“正常”设备置为“维修中”。
@@ -51,6 +62,10 @@ public class EqRepairServiceImpl extends ServiceImpl<EqRepairMapper, EqRepair> i
         if (repair == null || repair.getEquipmentId() == null || repair.getEquipmentId().isEmpty()) {
             throw new JeecgBootException("请选择要维修的设备");
         }
+        // 先锁设备行：与借出/归还/报废/盘点同一把锁，避免“报修停借”和并发借出互相覆盖
+        if (equipmentMapper.lockById(repair.getEquipmentId()) == null) {
+            throw new JeecgBootException("设备不存在或已删除，请刷新后重选");
+        }
         EqEquipment equipment = equipmentMapper.selectById(repair.getEquipmentId());
         if (equipment == null) {
             throw new JeecgBootException("设备不存在或已删除，请刷新后重选");
@@ -58,6 +73,7 @@ public class EqRepairServiceImpl extends ServiceImpl<EqRepairMapper, EqRepair> i
         if (this.baseMapper.countOpenByEquipment(repair.getEquipmentId()) > 0) {
             throw new JeecgBootException("该设备已有未验收的维修单，请先在维修记录里处理完");
         }
+        String traceId = UUID.randomUUID().toString().replace("-", "");
         repair.setId(null);
         repair.setStatus("0");
         repair.setFinishTime(null);
@@ -76,8 +92,13 @@ public class EqRepairServiceImpl extends ServiceImpl<EqRepairMapper, EqRepair> i
         int rows = equipmentMapper.markUnderRepair(repair.getEquipmentId());
         if (rows > 0) {
             log.info("[设备维修] 建档后设备置为维修中 equipmentId={}", repair.getEquipmentId());
+            stockLedgerService.recordChange(repair.getEquipmentId(), "REPAIR_OUT", "REPAIR", repair.getId(),
+                    user, equipment, traceId);
         }
         notifyInFlightApplies(repair.getEquipmentId(), equipment.getEquipmentName());
+        stateLogService.record("REPAIR", repair.getId(), "", "REGISTER", "0", user, traceId);
+        auditLogService.record(user, "REPAIR_REGISTER", "REPAIR", repair.getId(),
+                null, repairSnapshot(repair, "0"), traceId);
         return repair;
     }
 
@@ -92,7 +113,6 @@ public class EqRepairServiceImpl extends ServiceImpl<EqRepairMapper, EqRepair> i
         if (inFlight.isEmpty()) {
             return;
         }
-        Date now = new Date();
         String name = equipmentName == null ? "" : equipmentName;
         int sent = 0;
         for (EqApply apply : inFlight) {
@@ -100,16 +120,11 @@ public class EqRepairServiceImpl extends ServiceImpl<EqRepairMapper, EqRepair> i
             if (apply.getApplicantId() == null || apply.getApplicantId().isEmpty()) {
                 continue;
             }
-            EqNotice notice = new EqNotice();
-            notice.setApplyId(apply.getId());
-            notice.setUserId(apply.getApplicantId());
-            notice.setTitle("设备维修通知");
-            notice.setContent("您申请的设备「" + name + "」已进入维修，暂时无法借出。"
-                    + "请等待维修验收完成后再办理，或取消该申请后重新选择设备。");
-            notice.setIsRead("0");
-            notice.setCreateBy("system");
-            notice.setCreateTime(now);
-            noticeMapper.insert(notice);
+            outboxService.publishNotice(apply.getId(), apply.getApplicantId(),
+                    "设备维修通知",
+                    "您申请的设备「" + name + "」已进入维修，暂时无法借出。"
+                            + "请等待维修验收完成后再办理，或取消该申请后重新选择设备。",
+                    apply.getSysOrgCode());
             sent++;
         }
         log.info("[设备维修] 已通知 {} 条在途申请 equipmentId={}", sent, equipmentId);
@@ -131,11 +146,15 @@ public class EqRepairServiceImpl extends ServiceImpl<EqRepairMapper, EqRepair> i
         if (!"0".equals(db.getStatus())) {
             throw new JeecgBootException("只有待维修的维修单可以登记完工");
         }
+        String traceId = UUID.randomUUID().toString().replace("-", "");
         int rows = this.baseMapper.finishRepair(id, new Date(), cost, handler,
                 user == null ? null : user.getUsername());
         if (rows == 0) {
             throw new JeecgBootException("单据状态已变更，请刷新后重试");
         }
+        stateLogService.record("REPAIR", id, "0", "FINISH", "1", user, traceId);
+        auditLogService.record(user, "REPAIR_FINISH", "REPAIR", id,
+                repairSnapshot(db, "0"), repairSnapshot(db, "1"), traceId);
     }
 
     /**
@@ -213,6 +232,10 @@ public class EqRepairServiceImpl extends ServiceImpl<EqRepairMapper, EqRepair> i
         if (accepted == 0) {
             throw new JeecgBootException("单据状态已变更，请刷新后重试");
         }
+        String traceId = UUID.randomUUID().toString().replace("-", "");
+        stateLogService.record("REPAIR", id, "1", "ACCEPT", "2", user, traceId);
+        auditLogService.record(user, "REPAIR_ACCEPT", "REPAIR", id,
+                repairSnapshot(db, "1"), repairSnapshot(db, "2"), traceId);
 
         if (db.getEquipmentId() == null || db.getEquipmentId().isEmpty()) {
             return;
@@ -220,11 +243,28 @@ public class EqRepairServiceImpl extends ServiceImpl<EqRepairMapper, EqRepair> i
         if (this.baseMapper.countOpenByEquipment(db.getEquipmentId()) > 0) {
             return;
         }
+        if (equipmentMapper.lockById(db.getEquipmentId()) == null) {
+            return;
+        }
+        EqEquipment equipmentBefore = equipmentMapper.selectById(db.getEquipmentId());
         int onLoan = nvl(applyMapper.countOnLoan(db.getEquipmentId()));
         int rows = equipmentMapper.restoreNormalAfterRepair(db.getEquipmentId(), onLoan);
         if (rows > 0) {
+            stockLedgerService.recordChange(db.getEquipmentId(), "REPAIR_IN", "REPAIR", id,
+                    user, equipmentBefore, traceId);
             log.info("[设备维修] 验收通过，设备自动恢复为正常 equipmentId={} 在借={}", db.getEquipmentId(), onLoan);
         }
+    }
+
+    private Map<String, Object> repairSnapshot(EqRepair repair, String status) {
+        Map<String, Object> snapshot = new LinkedHashMap<>();
+        snapshot.put("id", repair.getId());
+        snapshot.put("status", status);
+        snapshot.put("equipmentId", repair.getEquipmentId());
+        snapshot.put("faultDesc", repair.getFaultDesc());
+        snapshot.put("cost", repair.getCost());
+        snapshot.put("handler", repair.getHandler());
+        return snapshot;
     }
 
     private int nvl(Integer value) {

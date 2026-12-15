@@ -11,6 +11,7 @@ import org.jeecg.common.api.vo.Result;
 import org.jeecg.common.system.query.QueryGenerator;
 import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.common.util.oConvertUtils;
+import org.jeecg.modules.eqcommon.scope.EqDataScope;
 import org.jeecg.modules.eqtransfer.entity.EqTransfer;
 import org.jeecg.modules.eqtransfer.service.IEqTransferService;
 
@@ -62,6 +63,14 @@ public class EqTransferController extends JeecgController<EqTransfer, IEqTransfe
         if (oConvertUtils.isNotEmpty(nameKeyword)) {
             queryWrapper.like("equipment_name", nameKeyword.trim());
         }
+        LoginUser loginUser = (LoginUser) SecurityUtils.getSubject().getPrincipal();
+        if (loginUser == null) {
+            return Result.error("未登录或登录已过期");
+        }
+        org.apache.shiro.subject.Subject subject = SecurityUtils.getSubject();
+        boolean all = EqDataScope.isAll(subject, "eq_asset_manager", "eq_asset_office", "eq_auditor", "eq_statistician");
+        boolean dept = subject.hasRole("eq_dept_leader") || subject.hasRole("eq_keeper") || subject.hasRole("eq_lab_manager");
+        EqDataScope.restrict(queryWrapper, loginUser, all, dept);
         queryWrapper.orderByDesc("create_time");
         Page<EqTransfer> page = new Page<EqTransfer>(pageNo, pageSize);
         IPage<EqTransfer> pageList = eqTransferService.page(page, queryWrapper);
@@ -167,6 +176,8 @@ public class EqTransferController extends JeecgController<EqTransfer, IEqTransfe
     @RequiresPermissions("eqtransfer:eq_transfer:exportXls")
     @RequestMapping(value = "/exportXls")
     public ModelAndView exportXls(HttpServletRequest request, EqTransfer eqTransfer) {
+        EqDataScope.assertAll(SecurityUtils.getSubject(),
+                "eq_asset_manager", "eq_asset_office", "eq_auditor", "eq_statistician");
         return super.exportXls(request, eqTransfer, EqTransfer.class, "eq_transfer");
     }
 

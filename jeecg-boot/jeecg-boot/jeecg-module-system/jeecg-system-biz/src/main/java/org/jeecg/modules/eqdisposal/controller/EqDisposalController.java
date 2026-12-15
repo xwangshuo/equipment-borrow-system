@@ -11,6 +11,7 @@ import org.jeecg.common.api.vo.Result;
 import org.jeecg.common.system.query.QueryGenerator;
 import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.common.util.oConvertUtils;
+import org.jeecg.modules.eqcommon.scope.EqDataScope;
 import org.jeecg.modules.eqdisposal.entity.EqDisposal;
 import org.jeecg.modules.eqdisposal.service.IEqDisposalService;
 
@@ -62,6 +63,14 @@ public class EqDisposalController extends JeecgController<EqDisposal, IEqDisposa
         if (oConvertUtils.isNotEmpty(nameKeyword)) {
             queryWrapper.like("equipment_name", nameKeyword.trim());
         }
+        LoginUser loginUser = (LoginUser) SecurityUtils.getSubject().getPrincipal();
+        if (loginUser == null) {
+            return Result.error("未登录或登录已过期");
+        }
+        org.apache.shiro.subject.Subject subject = SecurityUtils.getSubject();
+        boolean all = EqDataScope.isAll(subject, "eq_asset_manager", "eq_auditor", "eq_statistician", "eq_technician");
+        boolean dept = subject.hasRole("eq_keeper") || subject.hasRole("eq_lab_manager");
+        EqDataScope.restrict(queryWrapper, loginUser, all, dept);
         queryWrapper.orderByDesc("create_time");
         Page<EqDisposal> page = new Page<EqDisposal>(pageNo, pageSize);
         IPage<EqDisposal> pageList = eqDisposalService.page(page, queryWrapper);
@@ -167,6 +176,8 @@ public class EqDisposalController extends JeecgController<EqDisposal, IEqDisposa
     @RequiresPermissions("eqdisposal:eq_disposal:exportXls")
     @RequestMapping(value = "/exportXls")
     public ModelAndView exportXls(HttpServletRequest request, EqDisposal eqDisposal) {
+        EqDataScope.assertAll(SecurityUtils.getSubject(),
+                "eq_asset_manager", "eq_auditor", "eq_statistician", "eq_technician");
         return super.exportXls(request, eqDisposal, EqDisposal.class, "eq_disposal");
     }
 
