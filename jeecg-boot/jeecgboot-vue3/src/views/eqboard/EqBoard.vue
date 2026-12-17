@@ -49,16 +49,26 @@
             <path d="M13.6 2.2v3.1h-3.1" />
           </svg>
         </button>
+        <button type="button" class="icon-btn" title="返回平台首页" @click="goHome">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2.4 7.6 8 2.8l5.6 4.8" />
+            <path d="M3.8 6.8v6.4h8.4V6.8M6.6 13.2V9.4h2.8v3.8" />
+          </svg>
+        </button>
       </div>
     </header>
 
     <!-- 第一屏：指标 + 趋势 + 活跃度 -->
     <section class="board__hero">
       <div class="kpis">
-        <div v-for="k in kpis" :key="k.label" class="kpi">
+        <div v-for="(k, i) in kpis" :key="k.label" class="kpi" :style="{ '--i': i }">
           <span class="kpi__label">{{ k.label }}</span>
           <span class="kpi__value">
-            {{ k.value }}<em v-if="k.unit" class="kpi__unit">{{ k.unit }}</em>
+            <EqCountUp :value="k.value" :decimals="k.decimals || 0" :delay="90 + i * 60" :duration="860" /><em
+              v-if="k.unit"
+              class="kpi__unit"
+              >{{ k.unit }}</em
+            >
           </span>
           <span class="kpi__hint">{{ k.hint }}</span>
         </div>
@@ -83,11 +93,11 @@
             <div class="chart__lines">
               <i v-for="n in axisTicks.length" :key="n"></i>
             </div>
-            <div class="chart__cols">
-              <div v-for="(d, i) in trendSeries" :key="d.day" class="chart__col">
+            <div :key="trendKey" class="chart__cols">
+              <div v-for="(d, i) in trendSeries" :key="d.day" class="chart__col" :style="{ '--i': i }">
                 <span class="chart__val">{{ d.cnt || '' }}</span>
                 <span class="chart__track">
-                  <i :style="{ height: barHeight(d.cnt) }"></i>
+                  <i :style="{ height: barHeight(d.cnt), '--i': i }"></i>
                 </span>
                 <span class="chart__x">{{ showDayLabel(i) ? d.day : '' }}</span>
               </div>
@@ -115,14 +125,14 @@
         </div>
 
         <div class="heat">
-          <div v-for="row in heatRows" :key="row.key" class="heat__block">
+          <div v-for="(row, ri) in heatRows" :key="row.key" class="heat__block">
             <span class="heat__label">{{ row.label }}</span>
             <div class="heat__cells">
               <span
-                v-for="cell in row.cells"
+                v-for="(cell, ci) in row.cells"
                 :key="cell.day"
                 class="heat__cell"
-                :style="{ background: heatColor(cell.cnt) }"
+                :style="{ background: heatColor(cell.cnt), '--i': ri * 7 + ci }"
                 :title="`${cell.label} · ${cell.cnt} 单`"
               ></span>
             </div>
@@ -130,8 +140,12 @@
         </div>
 
         <div class="heat__stats">
-          <div class="heat__stat"><b>{{ fmtNum(heatStats.total) }}</b><span>累计申请</span></div>
-          <div class="heat__stat"><b>{{ heatStats.avg }}</b><span>日均</span></div>
+          <div class="heat__stat">
+            <b><EqCountUp :value="heatStats.total" :delay="480" :duration="800" /></b><span>累计申请</span>
+          </div>
+          <div class="heat__stat">
+            <b><EqCountUp :value="heatStats.avg" :decimals="1" :delay="540" :duration="800" /></b><span>日均</span>
+          </div>
           <div class="heat__stat"><b>{{ heatStats.peakLabel }}</b><span>峰值日</span></div>
         </div>
 
@@ -159,8 +173,9 @@
             <svg viewBox="0 0 140 140">
               <circle cx="70" cy="70" r="52" fill="none" stroke="#1d2127" stroke-width="15" />
               <circle
-                v-for="seg in applySegs"
+                v-for="(seg, si) in applySegs"
                 :key="seg.key"
+                class="donut__seg"
                 cx="70"
                 cy="70"
                 r="52"
@@ -169,15 +184,17 @@
                 stroke-width="15"
                 :stroke-dasharray="seg.dash"
                 :stroke-dashoffset="seg.offset"
+                :style="{ '--i': si }"
               />
+              <circle class="donut__sweep" cx="70" cy="70" r="62" fill="none" stroke-width="1.5" stroke-linecap="round" />
             </svg>
             <div class="donut__center">
-              <b>{{ fmtNum(applyTotal) }}</b>
+              <b><EqCountUp :value="applyTotal" :delay="240" :duration="800" /></b>
               <span>申请单</span>
             </div>
           </div>
           <ul class="dist">
-            <li v-for="item in applyDist" :key="item.key" class="dist__item">
+            <li v-for="(item, i) in applyDist" :key="item.key" class="dist__item" :style="{ '--i': i }">
               <i class="dist__dot" :style="{ background: item.color }"></i>
               <span class="dist__label">{{ item.label }}</span>
               <span class="dist__value">{{ fmtNum(item.count) }}</span>
@@ -204,8 +221,9 @@
             <svg viewBox="0 0 140 140">
               <circle cx="70" cy="70" r="52" fill="none" stroke="#1d2127" stroke-width="15" />
               <circle
-                v-for="seg in bookingSegs"
+                v-for="(seg, si) in bookingSegs"
                 :key="seg.key"
+                class="donut__seg"
                 cx="70"
                 cy="70"
                 r="52"
@@ -214,15 +232,17 @@
                 stroke-width="15"
                 :stroke-dasharray="seg.dash"
                 :stroke-dashoffset="seg.offset"
+                :style="{ '--i': si }"
               />
+              <circle class="donut__sweep" cx="70" cy="70" r="62" fill="none" stroke-width="1.5" stroke-linecap="round" />
             </svg>
             <div class="donut__center">
-              <b>{{ fmtNum(bookingTotal) }}</b>
+              <b><EqCountUp :value="bookingTotal" :delay="300" :duration="800" /></b>
               <span>预约单</span>
             </div>
           </div>
           <ul class="dist">
-            <li v-for="item in bookingDist" :key="item.key" class="dist__item">
+            <li v-for="(item, i) in bookingDist" :key="item.key" class="dist__item" :style="{ '--i': i }">
               <i class="dist__dot" :style="{ background: item.color }"></i>
               <span class="dist__label">{{ item.label }}</span>
               <span class="dist__value">{{ fmtNum(item.count) }}</span>
@@ -244,8 +264,10 @@
           <span class="card__meta">{{ todoTotal }} 项待处理</span>
         </div>
         <div class="todos">
-          <div v-for="t in todos" :key="t.label" class="todo">
-            <span class="todo__num" :class="{ 'is-warn': t.warn && t.value > 0 }">{{ fmtNum(t.value) }}</span>
+          <div v-for="(t, i) in todos" :key="t.label" class="todo" :style="{ '--i': i }">
+            <span class="todo__num" :class="{ 'is-warn': t.warn && t.value > 0 }">
+              <EqCountUp :value="t.value" :delay="420 + i * 50" :duration="700" />
+            </span>
             <span class="todo__label">{{ t.label }}</span>
           </div>
         </div>
@@ -254,20 +276,20 @@
 
     <!-- 第三屏：四张排行面板 -->
     <section class="board__quads">
-      <div v-for="panel in rankPanels" :key="panel.key" class="card card--rank">
+      <div v-for="(panel, pi) in rankPanels" :key="panel.key" class="card card--rank" :style="{ '--i': pi }">
         <div class="card__head">
           <h2 class="card__title">{{ panel.title }}</h2>
           <span class="card__meta">{{ panel.meta }}</span>
         </div>
         <div v-if="panel.rows.length" class="rank">
-          <div v-for="(row, i) in panel.rows" :key="row.name + i" class="rank__row">
+          <div v-for="(row, i) in panel.rows" :key="row.name + i" class="rank__row" :style="{ '--i': i }">
             <div class="rank__line">
               <i class="rank__dot" :style="{ background: row.color }"></i>
               <span class="rank__name" :title="row.name">{{ row.name }}</span>
               <span class="rank__value">{{ row.display }}</span>
             </div>
             <span class="rank__bar">
-              <i :style="{ width: row.width, background: row.color }"></i>
+              <i :style="{ width: row.width, background: row.color, '--i': i }"></i>
             </span>
           </div>
         </div>
@@ -283,10 +305,18 @@
 </template>
 
 <script lang="ts" name="eqboard-index" setup>
-  import { computed, onMounted, onUnmounted, ref } from 'vue';
+  import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+  import { useRouter } from 'vue-router';
+  import EqCountUp from '/@/views/equipment/components/EqCountUp.vue';
   import { getOverview } from './EqBoard.api';
   import { APPLY_STATUS } from '/@/views/equipment/applyStatus';
   import { BOOKING_STATUS } from '/@/views/eqbooking/EqBooking.data';
+
+  const router = useRouter();
+  /** 大屏是首页运营概览的沉浸视图：右上角一键回首页 */
+  function goHome() {
+    router.push('/portal');
+  }
 
   const EQUIPMENT_STATUS: Record<string, string> = { '1': '正常', '2': '维修中', '3': '停用', '4': '报废' };
   const EQUIPMENT_COLOR: Record<string, string> = { '1': '#2ea043', '2': '#f0883e', '3': '#8b949e', '4': '#f85149' };
@@ -328,6 +358,13 @@
   const rangeOptions = [7, 14];
   const range = ref(14);
   let timer: any = null;
+  /** 趋势柱图重挂载的钥匙：首次拿到数据 / 切换时间范围时 +1 → 柱子重新生长（v1.6 动效） */
+  const trendKey = ref(0);
+  let firstLoaded = false;
+
+  watch(range, () => {
+    trendKey.value += 1;
+  });
 
   function num(value: any): number {
     const n = Number(value);
@@ -349,12 +386,12 @@
   const kpis = computed(() => {
     const s = summary.value;
     return [
-      { label: '在册设备', value: fmtNum(s.equipmentTotal), unit: '台', hint: `${fmtNum(s.equipmentCount)} 种在管` },
-      { label: '开放场地', value: fmtNum(s.roomCount), unit: '间', hint: '实验室 / 机房 / 会议室' },
-      { label: '耗材品类', value: fmtNum(s.consumableCount), unit: '类', hint: `低库存 ${fmtNum(s.lowStockCount)} 项` },
-      { label: '在借申请', value: fmtNum(s.onLoanCount), unit: '单', hint: `累计申请 ${fmtNum(s.applyCount)} 单` },
-      { label: '今日预约', value: fmtNum(s.todayBookingCount), unit: '场', hint: `待审核 ${fmtNum(s.pendingBookingCount)} 单` },
-      { label: '本月维修', value: money(s.monthRepairCost), unit: '元', hint: '按维修完成日期归集' },
+      { label: '在册设备', value: num(s.equipmentTotal), unit: '台', hint: `${fmtNum(s.equipmentCount)} 种在管` },
+      { label: '开放场地', value: num(s.roomCount), unit: '间', hint: '实验室 / 机房 / 会议室' },
+      { label: '耗材品类', value: num(s.consumableCount), unit: '类', hint: `低库存 ${fmtNum(s.lowStockCount)} 项` },
+      { label: '在借申请', value: num(s.onLoanCount), unit: '单', hint: `累计申请 ${fmtNum(s.applyCount)} 单` },
+      { label: '今日预约', value: num(s.todayBookingCount), unit: '场', hint: `待审核 ${fmtNum(s.pendingBookingCount)} 单` },
+      { label: '本月维修', value: num(s.monthRepairCost), unit: '元', decimals: 2, hint: '按维修完成日期归集' },
     ];
   });
 
@@ -591,6 +628,10 @@
         bookingStatusRaw.value = data.bookingStatus || [];
         updatedAt.value = new Date().toLocaleTimeString('zh-CN', { hour12: false });
         loaded.value = true;
+        if (!firstLoaded) {
+          firstLoaded = true;
+          trendKey.value += 1;
+        }
       })
       .catch(() => {
         loadError.value = true;
@@ -1318,6 +1359,175 @@
     }
     .todos {
       grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  /* ================================================================
+     v1.6 台面动效（深色看板）：读数滚动、发光柱帽、信号沿顶边跑动、LED 点亮、环形扫描
+     ================================================================ */
+  .board__mark {
+    animation: board-mark-glow 3.6s ease-in-out infinite;
+  }
+  @keyframes board-mark-glow {
+    0%,
+    100% {
+      box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+    }
+    50% {
+      box-shadow: 0 2px 16px 2px rgba(59, 130, 246, 0.65);
+    }
+  }
+  .pill__dot.is-ok {
+    animation: eq-led-pulse-blue 2.2s ease-out infinite;
+  }
+  .pill__dot.is-bad {
+    animation: eq-breathe 1.1s ease-in-out infinite;
+  }
+  .seg__btn:active {
+    transform: scale(0.95);
+  }
+
+  /* 卡片：上浮入场；顶边一条 1px 蓝色信号线循环跑过 */
+  .card {
+    position: relative;
+    animation: eq-rise-in 0.55s var(--eq-ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 55ms + 60ms);
+
+    &::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 14px;
+      right: 14px;
+      height: 1px;
+      pointer-events: none;
+      background: linear-gradient(90deg, transparent, rgba(96, 165, 250, 0.9), transparent) no-repeat;
+      background-size: 34% 100%;
+      background-position: -40% 0;
+      animation: board-edge-run 5.6s linear infinite;
+      opacity: 0.85;
+    }
+  }
+  @keyframes board-edge-run {
+    to {
+      background-position: 140% 0;
+    }
+  }
+  .board__hero .card:nth-child(2)::before {
+    animation-delay: 0.6s;
+  }
+  .board__hero .card:nth-child(3)::before {
+    animation-delay: 1.4s;
+  }
+  .board__split .card:nth-child(2)::before {
+    animation-delay: 0.8s;
+  }
+  .board__split .card:nth-child(3)::before {
+    animation-delay: 1.6s;
+  }
+  .board__quads .card:nth-child(2)::before {
+    animation-delay: 0.5s;
+  }
+  .board__quads .card:nth-child(3)::before {
+    animation-delay: 1s;
+  }
+  .board__quads .card:nth-child(4)::before {
+    animation-delay: 1.5s;
+  }
+
+  /* KPI 读数卡：交错上浮，悬停轻抬 */
+  .kpi {
+    animation: eq-rise-in 0.55s var(--eq-ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 55ms + 80ms);
+    transition: border-color 0.2s ease, transform 0.2s var(--eq-ease-out), box-shadow 0.2s ease;
+
+    &:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 10px 24px -16px rgba(59, 130, 246, 0.45);
+    }
+  }
+
+  /* 柱状图：柱体生长 + 顶部发光柱帽 + 数值延迟浮现 */
+  .chart__track i {
+    position: relative;
+    transform-origin: 50% 100%;
+    animation: eq-bar-grow 0.8s var(--eq-ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 30ms + 90ms);
+
+    &::after {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      height: 3px;
+      border-radius: 2px;
+      background: #cfe1ff;
+      box-shadow: 0 0 9px rgba(91, 155, 255, 0.9);
+    }
+  }
+  .chart__val {
+    animation: eq-fade-in 0.4s ease backwards;
+    animation-delay: calc(var(--i, 0) * 30ms + 520ms);
+  }
+
+  /* 活跃度：LED 点阵点亮 */
+  .heat__cell {
+    animation: eq-led-on 0.5s var(--eq-ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 24ms + 220ms);
+  }
+
+  /* 环形图：分段长出 + 外圈扫描弧 */
+  .donut__seg {
+    animation: eq-donut-grow 0.95s var(--eq-ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 110ms + 240ms);
+  }
+  .donut__sweep {
+    stroke: #3b82f6;
+    opacity: 0.65;
+    stroke-dasharray: 22 368;
+    transform-origin: 70px 70px;
+    animation: eq-spin 6s linear infinite;
+    filter: drop-shadow(0 0 3px rgba(59, 130, 246, 0.8));
+  }
+  .dist__item {
+    animation: eq-rise-in 0.45s var(--eq-ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 40ms + 280ms);
+  }
+
+  /* 待办卡：格子逐张上浮，警示读数心跳 */
+  .todo {
+    animation: eq-rise-in 0.5s var(--eq-ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 55ms + 320ms);
+  }
+  .todo__num.is-warn {
+    transform-origin: 50% 50%;
+    animation: eq-beat 2.8s var(--eq-ease-io) infinite;
+  }
+
+  /* 排行条：行上浮 + 条生长 + 高光扫过 */
+  .rank__row {
+    animation: eq-rise-in 0.45s var(--eq-ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 44ms + 340ms);
+  }
+  .rank__bar i {
+    position: relative;
+    overflow: hidden;
+    transform-origin: 0 50%;
+    animation: eq-bar-grow-x 0.85s var(--eq-ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 44ms + 440ms);
+
+    &::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 50%;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.75), transparent);
+      transform: translateX(-130%);
+      animation: eq-sheen-x 3.4s var(--eq-ease-io) infinite;
+      animation-delay: calc(var(--i, 0) * 160ms + 1.6s);
     }
   }
 </style>

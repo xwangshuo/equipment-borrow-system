@@ -11,20 +11,20 @@
     transition: unset;
   }
 
-  // update-begin--author:dsh---date:20261215---for: 顶部导航选中态由「黑色下划线」升级为「浅色胶囊高亮」
+  // update-begin--author:dsh---date:20261217---for: 顶部导航选中态升级为「墨色标牌 + 信号黄绿图标」（台面 BENCH 视觉）
   &.ant-menu-horizontal.ant-menu-light {
     height: 100%;
 
     > .ant-menu-item,
     > .ant-menu-submenu {
-      height: 34px !important;
-      line-height: 34px !important;
-      margin: 0 1px !important;
-      padding: 0 14px !important;
+      height: 32px !important;
+      line-height: 32px !important;
+      margin: 0 2px !important;
+      padding: 0 12px !important;
       border-bottom: none !important;
-      border-radius: 10px;
-      color: #2b2f33;
-      font-weight: 500;
+      border-radius: 5px;
+      color: #33413b;
+      font-weight: 550;
       transition: background-color 0.18s ease, color 0.18s ease;
 
       &::after {
@@ -33,28 +33,49 @@
 
       > .ant-menu-submenu-title,
       .ant-menu-title-content {
-        height: 34px;
-        line-height: 34px;
+        height: 32px;
+        line-height: 32px;
         padding: 0 !important;
+      }
+
+      .ant-menu-item-icon,
+      .anticon {
+        color: inherit;
+        transition: color 0.18s ease;
       }
 
       &:hover,
       &.ant-menu-item-active,
       &.ant-menu-submenu-active {
-        background-color: #f4f5f7 !important;
-        color: #17191c !important;
+        background-color: rgba(18, 32, 27, 0.07) !important;
+        color: #12201b !important;
       }
 
       &.ant-menu-item-selected,
       &.ant-menu-submenu-selected,
       &.ant-menu-submenu-open {
-        background-color: #f0f2f4 !important;
-        color: #17191c !important;
-        font-weight: 600;
+        background-color: #12201b !important;
+        color: #e9efe9 !important;
+        font-weight: 650;
+
+        > .ant-menu-submenu-title,
+        .ant-menu-title-content {
+          color: #e9efe9 !important;
+        }
+
+        .ant-menu-item-icon,
+        .anticon {
+          color: #c9eb5a !important;
+        }
+
+        &:hover {
+          background-color: #12201b !important;
+          color: #e9efe9 !important;
+        }
       }
     }
   }
-  // update-end--author:dsh---date:20261215---for: 顶部导航选中态由「黑色下划线」升级为「浅色胶囊高亮」
+  // update-end--author:dsh---date:20261217---for: 顶部导航选中态升级为「墨色标牌 + 信号黄绿图标」（台面 BENCH 视觉）
 
   &__sidebar-hor {
     &.ant-menu-horizontal {

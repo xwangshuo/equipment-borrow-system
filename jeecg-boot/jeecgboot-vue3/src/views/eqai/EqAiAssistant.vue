@@ -4,6 +4,7 @@
       <div class="eqai__head-main">
         <div class="eqai__logo">AI</div>
         <div>
+          <span class="eqai__eyebrow"><i></i>LABSHARE · 智能助手</span>
           <h1 class="eqai__title">实验室智能助手</h1>
           <p class="eqai__sub">查设备可借量、场地空闲、耗材余量，答借用 / 报废 / 盘点等制度问题</p>
         </div>
@@ -25,9 +26,12 @@
         <div v-for="(m, i) in messages" :key="i" :class="['eqai__msg', m.role === 'user' ? 'eqai__msg--user' : 'eqai__msg--bot']">
           <div v-if="m.role === 'bot'" class="eqai__avatar">AI</div>
           <div :class="['eqai__bubble', m.error ? 'eqai__bubble--error' : '']">
-            <p class="eqai__text">{{ formatText(m.text) }}</p>
+            <p class="eqai__text">
+              {{ formatText(m.text)
+              }}<i v-if="streaming && i === messages.length - 1 && m.role === 'bot'" class="eqai__cursor" aria-hidden="true"></i>
+            </p>
             <div v-if="m.items && m.items.length" class="eqai__cards">
-              <div v-for="(it, k) in m.items" :key="k" class="eqai__card">
+              <div v-for="(it, k) in m.items" :key="k" class="eqai__card" :style="{ '--i': k }">
                 <div class="eqai__card-top">
                   <span class="eqai__card-title">{{ it.title }}</span>
                   <span :class="['eqai__tag', it.tone === 'warn' ? 'eqai__tag--warn' : 'eqai__tag--ok']">{{ it.tag }}</span>
@@ -45,7 +49,10 @@
 
       <aside class="eqai__side">
         <h3 class="eqai__side-title">可以这样问</h3>
-        <button v-for="s in suggestions" :key="s" class="eqai__quick" @click="send(s)">{{ s }}</button>
+        <button v-for="(s, i) in suggestions" :key="s" class="eqai__quick" :style="{ '--i': i }" @click="send(s)">
+          <i class="eqai__quick-idx">{{ String(i + 1).padStart(2, '0') }}</i>
+          <span>{{ s }}</span>
+        </button>
         <div class="eqai__note">
           <p>{{ mode === 'data' ? '它是怎么答的' : '这一页怎么答的' }}</p>
           <span v-if="mode === 'data'">先识别意图，再实时查设备、场地、耗材与业务单据；规则类问题走本地知识库。不依赖外部大模型，断网也能用。</span>
@@ -179,8 +186,14 @@
       if (Array.isArray(data.suggestions) && data.suggestions.length) {
         dataSuggestions.value = data.suggestions;
       }
-    } catch (e) {
-      dataMessages.value.push({ role: 'bot', text: '接口没通。先确认后端 8080 已启动、登录未过期，再试一次。', error: true });
+    } catch (e: any) {
+      const detail = e?.response?.data?.message || e?.message;
+      const reason = typeof detail === 'string' && detail ? `（${detail}）` : '';
+      dataMessages.value.push({
+        role: 'bot',
+        text: `接口没通${reason}。先确认后端 8080 已启动、登录未过期，再试一次。`,
+        error: true,
+      });
     } finally {
       loading.value = false;
       scrollBottom();
@@ -286,101 +299,125 @@
     flex-direction: column;
     height: calc(100vh - 180px);
     min-height: 560px;
-    border-radius: 16px;
-    background: #f6f8fb;
+    border-radius: 6px;
+    background: var(--eq-surface);
     overflow: hidden;
-    border: 1px solid #e6ebf2;
+    border: 1px solid var(--eq-line);
   }
 
+  /* ---------- 头部 ---------- */
   .eqai__head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 20px;
-    padding: 16px 24px;
-    background: #fff;
-    border-bottom: 1px solid #e9eef5;
+    padding: 17px 22px;
+    background: var(--eq-surface);
+    border-bottom: 1px solid var(--eq-line);
     flex: none;
   }
   .eqai__head-main {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 13px;
     min-width: 0;
   }
   .eqai__logo {
     flex: none;
     width: 42px;
     height: 42px;
-    border-radius: 12px;
-    background: linear-gradient(135deg, #2563eb, #38bdf8);
-    color: #fff;
+    border-radius: 4px;
+    background: var(--eq-ink);
+    color: var(--eq-lime);
+    font-family: var(--eq-mono);
     font-weight: 700;
-    font-size: 15px;
+    font-size: 13px;
     display: flex;
     align-items: center;
     justify-content: center;
-    letter-spacing: 0.5px;
+    letter-spacing: 0.06em;
+  }
+  .eqai__eyebrow {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 4px;
+    font-family: var(--eq-mono);
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    color: var(--eq-teal);
+
+    i {
+      width: 6px;
+      height: 6px;
+      background: var(--eq-lime);
+      box-shadow: 0 0 0 1px rgba(18, 32, 27, 0.45);
+    }
   }
   .eqai__title {
     margin: 0;
     font-size: 19px;
-    font-weight: 600;
-    color: #111827;
-    letter-spacing: 0.3px;
+    font-weight: 750;
+    color: var(--eq-ink);
+    letter-spacing: -0.2px;
   }
   .eqai__sub {
-    margin: 3px 0 0;
-    font-size: 12px;
-    color: #6b7280;
+    margin: 4px 0 0;
+    font-size: 12.5px;
+    color: var(--eq-muted);
   }
 
+  /* 模式切换：方形分段开关（墨色选中 + 黄绿字） */
   .eqai__modes {
     flex: none;
     display: flex;
-    gap: 8px;
-    padding: 4px;
-    background: #f2f5fa;
-    border-radius: 12px;
+    gap: 3px;
+    padding: 3px;
+    background: var(--eq-surface-2);
+    border: 1px solid var(--eq-line);
+    border-radius: 4px;
   }
   .eqai__mode {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
     gap: 2px;
-    padding: 8px 14px;
+    padding: 7px 13px;
     border: 1px solid transparent;
-    border-radius: 9px;
+    border-radius: 3px;
     background: transparent;
     cursor: pointer;
-    transition: all 0.18s ease;
+    transition: background-color 0.18s ease, color 0.18s ease;
   }
   .eqai__mode-name {
     font-size: 13px;
-    font-weight: 600;
-    color: #344054;
+    font-weight: 650;
+    color: var(--eq-secondary);
     line-height: 1.2;
   }
   .eqai__mode-tip {
-    font-size: 11px;
-    color: #98a2b3;
+    font-size: 10.5px;
+    color: var(--eq-muted);
     line-height: 1.2;
   }
+  .eqai__mode:hover .eqai__mode-name {
+    color: var(--eq-ink);
+  }
   .eqai__mode--on {
-    background: #fff;
-    border-color: #d7e3ff;
-    box-shadow: 0 2px 6px rgba(37, 99, 235, 0.1);
+    background: var(--eq-ink);
+    border-color: var(--eq-ink);
   }
   .eqai__mode--on .eqai__mode-name {
-    color: #2563eb;
+    color: var(--eq-lime);
   }
   .eqai__mode--on .eqai__mode-tip {
-    color: #6f9bff;
+    color: rgba(233, 239, 233, 0.62);
   }
-  .eqai__mode:hover .eqai__mode-name {
-    color: #2563eb;
+  .eqai__mode--on:hover .eqai__mode-name {
+    color: var(--eq-lime);
   }
 
+  /* ---------- 主体 ---------- */
   .eqai__body {
     flex: 1;
     display: flex;
@@ -392,7 +429,11 @@
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 15px;
+    background-color: var(--eq-bg);
+    background-image: linear-gradient(var(--eq-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--eq-grid) 1px, transparent 1px);
+    background-size: 28px 28px;
   }
 
   .eqai__msg {
@@ -407,46 +448,53 @@
     flex: none;
     width: 30px;
     height: 30px;
-    border-radius: 9px;
-    background: #e8f0ff;
-    color: #2563eb;
-    font-size: 11px;
+    border-radius: 3px;
+    background: var(--eq-ink);
+    color: var(--eq-lime);
+    font-family: var(--eq-mono);
+    font-size: 9.5px;
     font-weight: 700;
+    letter-spacing: 0.04em;
     display: flex;
     align-items: center;
     justify-content: center;
   }
   .eqai__bubble {
     max-width: 640px;
-    padding: 12px 16px;
-    border-radius: 12px;
-    background: #fff;
-    border: 1px solid #e6ebf2;
-    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+    padding: 12px 15px;
+    border-radius: 3px 8px 8px 8px;
+    background: var(--eq-surface);
+    border: 1px solid var(--eq-line);
+    box-shadow: none;
   }
   .eqai__bubble--error {
-    background: #fffbfa;
-    border-color: #fecdca;
+    background: #f4e3e0;
+    border-color: #d9ada6;
+
+    .eqai__text {
+      color: #8f251d;
+    }
   }
   .eqai__msg--user .eqai__bubble {
-    background: #2563eb;
-    border-color: #2563eb;
-    box-shadow: 0 6px 14px rgba(37, 99, 235, 0.18);
+    background: var(--eq-ink);
+    border-color: var(--eq-ink);
+    border-radius: 8px 3px 8px 8px;
+    box-shadow: none;
   }
   .eqai__msg--user .eqai__text {
-    color: #fff;
+    color: var(--eq-on-dark);
   }
   .eqai__text {
     margin: 0;
     font-size: 13.5px;
-    line-height: 1.75;
-    color: #1f2937;
+    line-height: 1.8;
+    color: var(--eq-text);
     white-space: pre-wrap;
     word-break: break-word;
   }
 
   .eqai__cards {
-    margin-top: 12px;
+    margin-top: 11px;
     display: grid;
     gap: 8px;
   }
@@ -455,9 +503,9 @@
     flex-direction: column;
     gap: 4px;
     padding: 10px 12px;
-    border-radius: 9px;
-    background: #f8fafc;
-    border: 1px solid #e8eef6;
+    border-radius: 4px;
+    background: var(--eq-field);
+    border: 1px solid var(--eq-line-soft);
   }
   .eqai__card-top {
     display: flex;
@@ -467,30 +515,31 @@
   }
   .eqai__card-title {
     font-size: 13px;
-    font-weight: 600;
-    color: #111827;
+    font-weight: 650;
+    color: var(--eq-ink);
   }
   .eqai__card-desc {
     font-size: 12px;
-    color: #667085;
-    line-height: 1.6;
+    color: var(--eq-secondary);
+    line-height: 1.65;
   }
   .eqai__tag {
     flex: none;
-    font-size: 11px;
-    padding: 2px 8px;
-    border-radius: 999px;
+    font-family: var(--eq-mono);
+    font-size: 10px;
+    padding: 2px 7px;
+    border-radius: 3px;
     border: 1px solid transparent;
   }
   .eqai__tag--ok {
-    color: #067647;
-    background: #ecfdf3;
-    border-color: #abefc6;
+    color: #17734a;
+    background: #e2f0ea;
+    border-color: #bedfd2;
   }
   .eqai__tag--warn {
-    color: #b54708;
-    background: #fffaeb;
-    border-color: #fedf89;
+    color: #8e5a0a;
+    background: #f3ead7;
+    border-color: #dec79e;
   }
 
   .eqai__typing i {
@@ -498,8 +547,8 @@
     width: 6px;
     height: 6px;
     margin: 0 3px;
-    border-radius: 50%;
-    background: #94a3b8;
+    border-radius: 1px;
+    background: #93a29a;
     animation: eqai-bounce 1.1s infinite;
   }
   .eqai__typing i:nth-child(2) {
@@ -509,7 +558,9 @@
     animation-delay: 0.3s;
   }
   @keyframes eqai-bounce {
-    0%, 60%, 100% {
+    0%,
+    60%,
+    100% {
       transform: translateY(0);
       opacity: 0.5;
     }
@@ -519,83 +570,219 @@
     }
   }
 
+  /* ---------- 右侧建议栏：平铺索引，不用一叠按钮盒子 ---------- */
   .eqai__side {
-    width: 258px;
+    width: 260px;
     flex: none;
-    padding: 22px 18px;
-    background: #fff;
-    border-left: 1px solid #e9eef5;
+    padding: 21px 18px;
+    background: var(--eq-surface);
+    border-left: 1px solid var(--eq-line);
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 0;
     overflow-y: auto;
   }
   .eqai__side-title {
-    margin: 0 0 4px;
-    font-size: 13px;
-    font-weight: 600;
-    color: #111827;
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    margin: 0 0 10px;
+    font-size: 12.5px;
+    font-weight: 750;
+    color: var(--eq-ink);
+
+    &::before {
+      content: '';
+      flex: none;
+      width: 7px;
+      height: 7px;
+      margin-right: 3px;
+      background: var(--eq-ink);
+      box-shadow: 3px 3px 0 var(--eq-lime);
+    }
   }
   .eqai__quick {
+    display: flex;
+    align-items: center;
+    gap: 9px;
     text-align: left;
     font-size: 12.5px;
-    color: #344054;
-    background: #f8fafc;
-    border: 1px solid #e6ebf2;
-    border-radius: 9px;
-    padding: 9px 11px;
+    color: var(--eq-text);
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--eq-line-soft);
+    border-radius: 0;
+    padding: 10px 5px;
     cursor: pointer;
-    transition: all 0.18s ease;
+    transition: background-color 0.16s ease, color 0.16s ease;
+  }
+  .eqai__side-title + .eqai__quick {
+    border-top: 1px solid var(--eq-line-soft);
+  }
+  .eqai__quick-idx {
+    flex: none;
+    font-family: var(--eq-mono);
+    font-size: 9.5px;
+    font-style: normal;
+    letter-spacing: 0.04em;
+    color: var(--eq-teal);
   }
   .eqai__quick:hover {
-    border-color: #2563eb;
-    color: #2563eb;
-    background: #f4f8ff;
+    background: var(--eq-field);
+    color: var(--eq-ink);
   }
   .eqai__note {
     margin-top: auto;
-    padding: 12px;
-    border-radius: 10px;
-    background: #f6f8fb;
-    border: 1px dashed #dde5f0;
+    padding: 12px 13px;
+    border-radius: 4px;
+    background: var(--eq-surface-2);
+    border: 1px solid var(--eq-line-soft);
+    border-left: 3px solid var(--eq-ink);
   }
   .eqai__note p {
     margin: 0 0 6px;
     font-size: 12px;
-    font-weight: 600;
-    color: #344054;
+    font-weight: 700;
+    color: var(--eq-ink);
   }
   .eqai__note span {
     font-size: 11.5px;
-    line-height: 1.7;
-    color: #7a8699;
+    line-height: 1.75;
+    color: var(--eq-secondary);
   }
 
+  /* ---------- 底部输入 ---------- */
   .eqai__foot {
     flex: none;
     display: flex;
-    gap: 10px;
-    padding: 14px 24px 18px;
-    background: #fff;
-    border-top: 1px solid #e9eef5;
+    gap: 9px;
+    padding: 14px 22px 17px;
+    background: var(--eq-surface);
+    border-top: 1px solid var(--eq-line);
   }
   .eqai__input {
-    border-radius: 10px;
+    height: 42px;
+    border-radius: 4px;
+    font-size: 13.5px;
   }
-  .eqai__send {
-    border-radius: 10px;
-    padding: 0 22px;
+  .eqai__send.ant-btn {
+    height: 42px;
+    border-radius: 4px;
+    padding: 0 23px;
+    font-weight: 750;
+    letter-spacing: 0.06em;
+    color: var(--eq-lime);
+  }
+
+  /* ================================================================
+     v1.6 台面动效：气泡入场、流式光标、模式开关反馈、建议列表、AI 标识扫光
+     ================================================================ */
+  .eqai__logo {
+    position: relative;
+    overflow: hidden;
+
+    &::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 60%;
+      background: linear-gradient(100deg, transparent, rgba(201, 235, 90, 0.5), transparent);
+      transform: translateX(-160%) skewX(-18deg);
+      animation: eqai-logo-beam 4.2s ease-in-out 1s infinite;
+    }
+  }
+  @keyframes eqai-logo-beam {
+    0% {
+      transform: translateX(-160%) skewX(-18deg);
+    }
+    55%,
+    100% {
+      transform: translateX(260%) skewX(-18deg);
+    }
+  }
+  .eqai__eyebrow i {
+    animation: eq-breathe 2.2s ease-in-out infinite;
+  }
+
+  /* 模式切换：按压回弹 + 选中文字淡入 */
+  .eqai__mode {
+    transition: background-color 0.18s ease, color 0.18s ease, transform 0.16s var(--eq-ease-out);
+  }
+  .eqai__mode:active {
+    transform: scale(0.965);
+  }
+  .eqai__mode--on .eqai__mode-name {
+    animation: eq-fade-in 0.25s ease;
+  }
+
+  /* 消息入场：用户气泡自右滑入，AI 自左滑入 */
+  .eqai__msg--bot .eqai__bubble,
+  .eqai__msg--bot .eqai__avatar {
+    animation: eqai-in-bot 0.36s var(--eq-ease-out) backwards;
+  }
+  .eqai__msg--user .eqai__bubble {
+    animation: eqai-in-user 0.32s var(--eq-ease-out) backwards;
+  }
+  @keyframes eqai-in-bot {
+    from {
+      opacity: 0;
+      transform: translate3d(-8px, 5px, 0) scale(0.985);
+    }
+  }
+  @keyframes eqai-in-user {
+    from {
+      opacity: 0;
+      transform: translate3d(10px, 4px, 0) scale(0.97);
+    }
+  }
+
+  /* 流式回答末尾的光标 */
+  .eqai__cursor {
+    display: inline-block;
+    width: 7px;
+    height: 13px;
+    margin-left: 3px;
+    vertical-align: -2px;
+    background: var(--eq-teal);
+    animation: eq-blink 0.9s steps(1) infinite;
+  }
+
+  /* 回答里的数据卡片：逐张上浮 */
+  .eqai__card {
+    animation: eq-rise-in 0.42s var(--eq-ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 55ms + 80ms);
+  }
+
+  /* 建议问题：逐条落位，悬停右滑 */
+  .eqai__quick {
+    animation: eq-rise-in 0.45s var(--eq-ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 46ms + 120ms);
+    transition: background-color 0.16s ease, color 0.16s ease, transform 0.2s var(--eq-ease-out);
+
+    &:hover {
+      transform: translateX(3px);
+    }
+    &:active {
+      transform: translateX(3px) scale(0.985);
+    }
+  }
+
+  /* 输入框聚焦：柔和信号光圈 */
+  .eqai__foot:focus-within .eqai__input {
+    box-shadow: 0 0 0 2px rgba(20, 101, 95, 0.16);
   }
 
   @media (max-width: 1200px) {
     .eqai__side {
-      width: 220px;
+      width: 224px;
     }
     .eqai__modes .eqai__mode-tip {
       display: none;
     }
     .eqai__mode {
-      padding: 8px 10px;
+      padding: 8px 12px;
     }
   }
   @media (max-width: 900px) {
@@ -610,8 +797,11 @@
     .eqai__side {
       width: auto;
       border-left: none;
-      border-top: 1px solid #e9eef5;
+      border-top: 1px solid var(--eq-line);
       max-height: 180px;
+    }
+    .eqai__note {
+      display: none;
     }
   }
 </style>

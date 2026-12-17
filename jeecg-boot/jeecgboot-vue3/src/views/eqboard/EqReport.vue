@@ -1,13 +1,13 @@
 <template>
   <div class="eq-report">
-    <header class="eq-report__head">
-      <div class="eq-report__head-copy">
-        <h1 class="eq-report__title">统计报表</h1>
-        <p class="eq-report__sub">设备利用率 · 借用 TOP10 · 维修费用 · 数据截至 {{ updatedAt }}</p>
+    <header class="eq-page-head eq-report__head">
+      <div class="eq-page-head__copy">
+        <h1 class="eq-page-head__title">统计报表</h1>
+        <p class="eq-page-head__sub">设备利用率 · 借用 TOP10 · 维修费用 · 数据截至 {{ updatedAt }}</p>
       </div>
-      <div class="eq-report__actions">
-        <a-button size="small" :loading="loading" @click="load">刷新</a-button>
-        <a-button v-auth="'eqreport:eq_report:export'" type="primary" size="small" :loading="exporting" @click="onExport">
+      <div class="eq-page-head__actions">
+        <a-button :loading="loading" @click="load">刷新</a-button>
+        <a-button v-auth="'eqreport:eq_report:export'" type="primary" :loading="exporting" @click="onExport">
           导出 Excel
         </a-button>
       </div>
@@ -21,9 +21,20 @@
 
     <template v-else>
       <section class="eq-report__kpis">
-        <div v-for="k in kpis" :key="k.label" class="eq-report__kpi">
-          <span class="eq-report__kpi-label">{{ k.label }}</span>
-          <span class="eq-report__kpi-value" :class="k.tone ? `is-${k.tone}` : ''">{{ k.value }}</span>
+        <div v-for="(k, i) in kpis" :key="k.label" class="eq-report__kpi" :style="{ '--i': i }">
+          <span class="eq-report__kpi-top">
+            <span class="eq-report__kpi-label">{{ k.label }}</span>
+            <span class="eq-report__kpi-idx">{{ String(i + 1).padStart(2, '0') }}</span>
+          </span>
+          <span class="eq-report__kpi-value" :class="k.tone ? `is-${k.tone}` : ''">
+            <EqCountUp
+              :value="k.value"
+              :prefix="k.prefix || ''"
+              :decimals="k.decimals || 0"
+              :delay="150 + i * 62"
+              :duration="860"
+            />
+          </span>
           <span class="eq-report__kpi-hint">{{ k.hint }}</span>
         </div>
       </section>
@@ -47,7 +58,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(item, index) in report.utilization" :key="item.code || item.name">
+              <tr v-for="(item, index) in report.utilization" :key="item.code || item.name" :style="{ '--i': index }">
                 <td class="is-rank">{{ index + 1 }}</td>
                 <td class="is-code">{{ item.code || '—' }}</td>
                 <td class="is-name">{{ item.name }}</td>
@@ -55,8 +66,10 @@
                 <td class="is-num">{{ item.borrowNum }}</td>
                 <td class="is-util">
                   <div class="eq-report__util">
-                    <span class="eq-report__util-bar"><i :style="{ width: barWidth(item.rate) }"></i></span>
-                    <span class="eq-report__util-value">{{ item.rate }}%</span>
+                    <span class="eq-report__util-bar"><i :style="{ width: barWidth(item.rate), '--i': index }"></i></span>
+                    <span class="eq-report__util-value">
+                      <EqCountUp :value="Number(item.rate) || 0" :decimals="1" suffix="%" :duration="760" :delay="260 + index * 28" />
+                    </span>
                   </div>
                 </td>
               </tr>
@@ -73,10 +86,15 @@
           </div>
           <div v-if="!report.borrowTop10.length" class="eq-report__empty">暂无借用数据</div>
           <div v-else class="eq-report__rank-list">
-            <div v-for="(item, index) in report.borrowTop10" :key="item.name" class="eq-report__rank-item">
+            <div
+              v-for="(item, index) in report.borrowTop10"
+              :key="item.name"
+              class="eq-report__rank-item"
+              :style="{ '--i': index }"
+            >
               <span class="eq-report__rank">{{ index + 1 }}</span>
               <span class="eq-report__rank-name" :title="item.name">{{ item.name }}</span>
-              <span class="eq-report__rank-bar"><i :style="{ width: barWidth((item.cnt / maxBorrow) * 100) }"></i></span>
+              <span class="eq-report__rank-bar"><i :style="{ width: barWidth((item.cnt / maxBorrow) * 100), '--i': index }"></i></span>
               <span class="eq-report__rank-value">{{ item.cnt }} 单 / {{ item.totalNum }} 台</span>
             </div>
           </div>
@@ -98,7 +116,7 @@
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="item in report.repairMonthly" :key="item.month">
+                <tr v-for="(item, index) in report.repairMonthly" :key="item.month" :style="{ '--i': index }">
                   <td>{{ item.month }}</td>
                   <td class="is-num">{{ item.cnt }}</td>
                   <td class="is-num">{{ money(item.cost) }}</td>
@@ -121,6 +139,7 @@
   import { defHttp } from '/@/utils/http/axios';
   import { downloadByData } from '/@/utils/file/download';
   import { useMessage } from '/@/hooks/web/useMessage';
+  import EqCountUp from '/@/views/equipment/components/EqCountUp.vue';
   import { getReport, getExportUrl } from './EqReport.api';
 
   const { createMessage } = useMessage();
@@ -142,12 +161,12 @@
   const kpis = computed(() => {
     const s = report.summary || {};
     return [
-      { label: '设备总量', value: num(s.equipmentTotal), hint: `${num(s.equipmentCount)} 类在用设备` },
-      { label: '本年借用申请', value: num(s.yearApplyCount), hint: '按申请单统计' },
-      { label: '当前在借', value: num(s.onLoanCount), hint: '状态为已借出' },
-      { label: '超期未还', value: num(s.overdueCount), hint: '需催还', tone: Number(s.overdueCount) > 0 ? 'danger' : '' },
-      { label: '场地爽约', value: num(s.noShowCount), hint: `已通过未签到 ${num(s.bookingApprovedCount)} 条` },
-      { label: '本年维修费用', value: `¥${money(s.yearRepairCost)}`, hint: '按维修完成日期归集' },
+      { label: '设备总量', value: Number(s.equipmentTotal) || 0, hint: `${num(s.equipmentCount)} 类在用设备` },
+      { label: '本年借用申请', value: Number(s.yearApplyCount) || 0, hint: '按申请单统计' },
+      { label: '当前在借', value: Number(s.onLoanCount) || 0, hint: '已借出 + 超期未还（单）' },
+      { label: '超期未还', value: Number(s.overdueCount) || 0, hint: '需催还', tone: Number(s.overdueCount) > 0 ? 'danger' : '' },
+      { label: '场地爽约', value: Number(s.noShowCount) || 0, hint: `已通过未签到 ${num(s.bookingApprovedCount)} 条` },
+      { label: '本年维修费用', value: Number(s.yearRepairCost) || 0, prefix: '¥', decimals: 2, hint: '按维修完成日期归集' },
     ];
   });
 
@@ -206,35 +225,9 @@
 
 <style lang="less" scoped>
   .eq-report {
-    padding: 20px 24px 28px;
-
-    &__head {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 16px;
-      margin-bottom: 18px;
-    }
-
-    &__title {
-      margin: 0;
-      font-size: 20px;
-      font-weight: 600;
-      color: var(--eq-ink);
-      letter-spacing: 0.2px;
-    }
-
-    &__sub {
-      margin: 6px 0 0;
-      font-size: 12px;
-      color: var(--eq-muted);
-    }
-
-    &__actions {
-      display: flex;
-      gap: 8px;
-      flex: none;
-    }
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 0 0 8px;
 
     &__state {
       padding: 80px 0;
@@ -243,74 +236,117 @@
       font-size: 13px;
     }
 
+    /* 一条连续读数带，不再是一排独立白卡 */
     &__kpis {
       display: grid;
       grid-template-columns: repeat(6, minmax(0, 1fr));
-      gap: 12px;
-      margin-bottom: 16px;
+      gap: 0;
+      margin-bottom: 14px;
+      border: 1px solid var(--eq-line);
+      border-radius: 6px;
+      background: var(--eq-surface);
+      overflow: hidden;
     }
 
     &__kpi {
       display: flex;
       flex-direction: column;
-      gap: 4px;
-      padding: 14px 16px;
-      background: #fff;
-      border: 1px solid var(--eq-line);
-      border-radius: 8px;
+      gap: 6px;
+      padding: 14px 17px;
+      border-left: 1px solid var(--eq-line-soft);
+      background: transparent;
+      transition: background-color 0.16s ease;
+    }
+
+    &__kpi:first-child {
+      border-left: 0;
+    }
+
+    &__kpi:hover {
+      background: var(--eq-field);
+    }
+
+    &__kpi-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
     }
 
     &__kpi-label {
       font-size: 12px;
-      color: var(--eq-muted);
+      color: var(--eq-secondary);
+    }
+
+    &__kpi-idx {
+      font-family: var(--eq-mono);
+      font-size: 9.5px;
+      letter-spacing: 0.08em;
+      color: #8a9790;
     }
 
     &__kpi-value {
-      font-size: 22px;
-      font-weight: 600;
+      font-family: var(--eq-num);
+      font-size: 28px;
+      font-weight: 400;
+      line-height: 1.05;
       color: var(--eq-ink);
       font-variant-numeric: tabular-nums;
 
       &.is-danger {
-        color: var(--eq-status-red);
+        color: var(--eq-danger);
       }
     }
 
     &__kpi-hint {
-      font-size: 11px;
+      font-size: 11.5px;
       color: var(--eq-muted);
     }
 
     &__grid {
       display: grid;
       grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
-      gap: 16px;
-      margin-top: 16px;
+      gap: 14px;
+      margin-top: 14px;
     }
 
     &__panel {
-      padding: 16px 18px 18px;
-      background: #fff;
+      padding: 17px 18px 17px;
+      background: var(--eq-surface);
       border: 1px solid var(--eq-line);
-      border-radius: 8px;
+      border-radius: 6px;
     }
 
     &__panel-head {
       display: flex;
-      align-items: baseline;
+      align-items: center;
       justify-content: space-between;
       gap: 12px;
-      margin-bottom: 12px;
+      margin-bottom: 13px;
 
       h3 {
+        display: flex;
+        align-items: center;
+        gap: 11px;
         margin: 0;
         font-size: 14px;
-        font-weight: 600;
+        font-weight: 750;
         color: var(--eq-ink);
+
+        &::before {
+          content: '';
+          flex: none;
+          width: 7px;
+          height: 7px;
+          margin-right: 3px;
+          background: var(--eq-ink);
+          box-shadow: 3px 3px 0 var(--eq-lime);
+        }
       }
 
       span {
-        font-size: 11px;
+        font-family: var(--eq-mono);
+        font-size: 10.5px;
         color: var(--eq-muted);
       }
     }
@@ -322,21 +358,30 @@
     &__table {
       width: 100%;
       border-collapse: collapse;
-      font-size: 12px;
+      font-size: 12.5px;
       color: var(--eq-secondary);
 
       th,
       td {
-        padding: 9px 10px;
+        padding: 10px 10px;
         border-bottom: 1px solid var(--eq-line-soft);
         text-align: left;
         white-space: nowrap;
       }
 
       th {
-        font-weight: 500;
-        color: var(--eq-muted);
-        background: var(--eq-bg);
+        font-weight: 650;
+        font-size: 12px;
+        color: var(--eq-secondary);
+        background: var(--eq-surface-2);
+      }
+
+      tbody tr {
+        transition: background-color 0.16s ease;
+      }
+
+      tbody tr:hover {
+        background: var(--eq-field);
       }
 
       tr:last-child td {
@@ -345,12 +390,16 @@
 
       .is-rank {
         width: 36px;
-        color: var(--eq-muted);
+        color: var(--eq-teal);
+        font-family: var(--eq-mono);
+        font-size: 10.5px;
         font-variant-numeric: tabular-nums;
       }
 
       .is-code {
         color: var(--eq-muted);
+        font-family: var(--eq-mono);
+        font-size: 11px;
         font-variant-numeric: tabular-nums;
       }
 
@@ -358,6 +407,8 @@
         max-width: 220px;
         overflow: hidden;
         text-overflow: ellipsis;
+        color: var(--eq-text);
+        font-weight: 550;
       }
 
       .is-num {
@@ -377,22 +428,23 @@
 
       &-bar {
         flex: 1;
-        height: 6px;
-        border-radius: 999px;
+        height: 5px;
+        border-radius: 1px;
         background: var(--eq-line-soft);
         overflow: hidden;
 
         i {
           display: block;
           height: 100%;
-          border-radius: inherit;
-          background: var(--eq-brand);
+          border-radius: 1px;
+          background: #2c7c73;
         }
       }
 
       &-value {
         width: 44px;
         text-align: right;
+        font-family: var(--eq-num);
         font-variant-numeric: tabular-nums;
         color: var(--eq-ink);
       }
@@ -401,28 +453,30 @@
     &__rank-list {
       display: flex;
       flex-direction: column;
-      gap: 4px;
+      gap: 3px;
     }
 
     &__rank-item {
       display: flex;
       align-items: center;
       gap: 10px;
-      padding: 6px 0;
-      font-size: 12px;
+      padding: 7px 0;
+      font-size: 12.5px;
     }
 
     &__rank {
       flex: none;
-      width: 20px;
-      height: 20px;
+      width: 22px;
+      height: 22px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      border-radius: 4px;
-      background: var(--eq-bg);
-      color: var(--eq-muted);
-      font-size: 11px;
+      border-radius: 3px;
+      border: 1px solid var(--eq-line);
+      background: var(--eq-field);
+      color: var(--eq-teal);
+      font-family: var(--eq-mono);
+      font-size: 10px;
       font-variant-numeric: tabular-nums;
     }
 
@@ -437,16 +491,16 @@
 
     &__rank-bar {
       flex: 1;
-      height: 6px;
-      border-radius: 999px;
+      height: 5px;
+      border-radius: 1px;
       background: var(--eq-line-soft);
       overflow: hidden;
 
       i {
         display: block;
         height: 100%;
-        border-radius: inherit;
-        background: var(--eq-brand);
+        border-radius: 1px;
+        background: #2c7c73;
       }
     }
 
@@ -454,6 +508,8 @@
       flex: none;
       width: 84px;
       text-align: right;
+      font-family: var(--eq-mono);
+      font-size: 10.5px;
       color: var(--eq-muted);
       font-variant-numeric: tabular-nums;
     }
@@ -466,15 +522,100 @@
     }
 
     &__foot {
-      margin-top: 16px;
-      font-size: 11px;
+      margin-top: 14px;
+      padding: 12px 16px;
+      border: 1px solid var(--eq-line);
+      border-radius: 6px;
+      background: var(--eq-surface);
+      font-size: 11.5px;
       color: var(--eq-muted);
+
+      /* 页脚底部留白已由 .eq-report 的 padding 控制 */
+      animation: eq-fade-in 0.5s ease 0.45s backwards;
+    }
+
+    /* ---------- v1.6 台面动效：读数滚动、利用率条生长扫光、行入场 ---------- */
+    &__kpi {
+      animation: eq-rise-in 0.55s var(--eq-ease-out) backwards;
+      animation-delay: calc(var(--i, 0) * 46ms + 130ms);
+    }
+
+    &__panel {
+      animation: eq-rise-in 0.55s var(--eq-ease-out) 0.22s backwards;
+    }
+
+    &__grid &__panel {
+      animation-delay: 0.3s;
+    }
+
+    &__table tbody tr {
+      animation: eq-fade-in 0.42s ease backwards;
+      animation-delay: calc(var(--i, 0) * 26ms + 180ms);
+    }
+
+    &__util-bar i {
+      position: relative;
+      overflow: hidden;
+      transform-origin: 0 50%;
+      animation: eq-bar-grow-x 0.82s var(--eq-ease-out) backwards;
+      animation-delay: calc(var(--i, 0) * 28ms + 240ms);
+
+      &::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 50%;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+        transform: translateX(-130%);
+        animation: eq-sheen-x 3.6s var(--eq-ease-io) infinite;
+        animation-delay: calc(var(--i, 0) * 180ms + 1.5s);
+      }
+    }
+
+    &__rank-item {
+      animation: eq-rise-in 0.45s var(--eq-ease-out) backwards;
+      animation-delay: calc(var(--i, 0) * 44ms + 320ms);
+    }
+
+    &__rank-bar i {
+      position: relative;
+      overflow: hidden;
+      transform-origin: 0 50%;
+      animation: eq-bar-grow-x 0.8s var(--eq-ease-out) backwards;
+      animation-delay: calc(var(--i, 0) * 44ms + 420ms);
+
+      &::after {
+        content: '';
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 50%;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+        transform: translateX(-130%);
+        animation: eq-sheen-x 3.6s var(--eq-ease-io) infinite;
+        animation-delay: calc(var(--i, 0) * 180ms + 1.7s);
+      }
     }
   }
 
   @media (max-width: 1280px) {
     .eq-report__kpis {
       grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .eq-report__kpi {
+      border-top: 1px solid var(--eq-line-soft);
+    }
+
+    .eq-report__kpi:nth-child(3n + 1) {
+      border-left: 0;
+    }
+
+    .eq-report__kpi:nth-child(-n + 3) {
+      border-top: 0;
     }
   }
 
@@ -485,6 +626,19 @@
 
     .eq-report__kpis {
       grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .eq-report__kpi:nth-child(n) {
+      border-left: 1px solid var(--eq-line-soft);
+      border-top: 1px solid var(--eq-line-soft);
+    }
+
+    .eq-report__kpi:nth-child(2n + 1) {
+      border-left: 0;
+    }
+
+    .eq-report__kpi:nth-child(-n + 2) {
+      border-top: 0;
     }
   }
 </style>
