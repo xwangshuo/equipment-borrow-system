@@ -24,7 +24,8 @@ public interface EqBoardMapper {
             "(SELECT COUNT(*) FROM eq_consumable WHERE del_flag = 0 AND status = '1') AS consumableCount, " +
             "(SELECT COUNT(*) FROM eq_consumable WHERE del_flag = 0 AND status = '1' AND available_num <= warn_threshold) AS lowStockCount, " +
             "(SELECT COUNT(*) FROM eq_apply WHERE del_flag = 0) AS applyCount, " +
-            "(SELECT COUNT(*) FROM eq_apply WHERE del_flag = 0 AND status = '3') AS onLoanCount, " +
+            "(SELECT COUNT(*) FROM eq_apply WHERE del_flag = 0 AND status IN ('3','5')) AS onLoanCount, " +
+            "(SELECT COALESCE(SUM(num),0) FROM eq_apply WHERE del_flag = 0 AND status IN ('3','5')) AS onLoanNum, " +
             "(SELECT COUNT(*) FROM eq_booking WHERE del_flag = 0 AND booking_date = CURDATE()) AS todayBookingCount, " +
             "(SELECT COUNT(*) FROM eq_booking WHERE del_flag = 0 AND status = '0') AS pendingBookingCount, " +
             "(SELECT COUNT(*) FROM eq_transfer WHERE del_flag = 0 AND status = '0') AS pendingTransferCount, " +
@@ -79,7 +80,7 @@ public interface EqBoardMapper {
             "(SELECT COUNT(*) FROM eq_equipment WHERE del_flag = 0 AND status <> '4') AS equipmentCount, " +
             "(SELECT COALESCE(SUM(total_num),0) FROM eq_equipment WHERE del_flag = 0 AND status <> '4') AS equipmentTotal, " +
             "(SELECT COUNT(*) FROM eq_apply WHERE del_flag = 0 AND YEAR(create_time) = YEAR(CURDATE())) AS yearApplyCount, " +
-            "(SELECT COUNT(*) FROM eq_apply WHERE del_flag = 0 AND status = '3') AS onLoanCount, " +
+            "(SELECT COUNT(*) FROM eq_apply WHERE del_flag = 0 AND status IN ('3','5')) AS onLoanCount, " +
             "(SELECT COUNT(*) FROM eq_apply WHERE del_flag = 0 AND status = '5') AS overdueCount, " +
             "(SELECT COUNT(*) FROM eq_booking WHERE del_flag = 0 AND status = '6') AS noShowCount, " +
             "(SELECT COUNT(*) FROM eq_booking WHERE del_flag = 0 AND status = '1') AS bookingApprovedCount, " +
