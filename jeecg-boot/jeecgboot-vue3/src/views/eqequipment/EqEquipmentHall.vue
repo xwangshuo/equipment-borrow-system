@@ -4,7 +4,10 @@
     <section class="eq-page-head">
       <div class="eq-page-head__copy">
         <h1 class="eq-page-head__title">设备大厅</h1>
-        <p class="eq-page-head__sub">共 {{ total }} 项设备 · 当前可借 {{ availableUnits }} 台 · 图片与库存同源</p>
+        <p class="eq-page-head__sub">
+          共 <EqCountUp :value="total" :delay="120" :duration="700" /> 项设备 · 当前可借
+          <EqCountUp :value="availableUnits" :delay="200" :duration="700" /> 台 · 图片与库存同源
+        </p>
       </div>
       <div class="eq-page-head__actions">
         <a-input-search
@@ -49,9 +52,9 @@
       </a-empty>
     </div>
 
-    <!-- 卡片网格 -->
-    <div v-else-if="visibleList.length" class="eq-hall__grid">
-      <article v-for="item in visibleList" :key="item.id" class="eq-hall-card">
+    <!-- 卡片网格：换筛选条件时整组重挂载（filterTick），重播一次交错入场 -->
+    <div v-else-if="visibleList.length" :key="filterTick" class="eq-hall__grid">
+      <article v-for="(item, i) in visibleList" :key="item.id" class="eq-hall-card" :style="{ '--i': Math.min(i, 12) }">
         <div class="eq-hall-card__media">
           <img
             v-if="showImage(item)"
@@ -113,8 +116,9 @@
 </template>
 
 <script lang="ts" name="eqequipment-eqEquipmentHall" setup>
-  import { computed, onMounted, reactive, ref } from 'vue';
+  import { computed, onMounted, reactive, ref, watch } from 'vue';
   import { useRouter, useRoute } from 'vue-router';
+  import EqCountUp from '/@/views/equipment/components/EqCountUp.vue';
   import { list as listEquipment } from './EqEquipment.api';
   import { list as listCategory } from '../equipment/EqCategory.api';
   import { usePermission } from '/@/hooks/web/usePermission';
@@ -137,6 +141,11 @@
   const searchKey = ref('');
   const activeCategory = ref('all');
   const onlyAvailable = ref(false);
+  /** 筛选变化时 +1：卡片网格重挂载，重播一次交错入场（v1.6 动效） */
+  const filterTick = ref(0);
+  watch([activeCategory, onlyAvailable, searchKey], () => {
+    filterTick.value += 1;
+  });
   /** 图片加载失败的设备 id，降级为占位图，避免整块破图 */
   const brokenImages = reactive<Record<string, boolean>>({});
 
@@ -454,6 +463,114 @@
       grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
       gap: 12px;
     }
+  }
+
+  /* ================================================================
+     v1.6 台面动效：卡片交错入场、悬停抬升、库存条生长扫光、状态 LED 脉冲
+     ================================================================ */
+  .eq-hall-card {
+    position: relative;
+    animation: eq-rise-in 0.55s var(--eq-ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 34ms + 60ms);
+    transition: transform var(--eq-dur) var(--eq-ease-out), border-color var(--eq-dur) var(--eq-ease-out),
+      box-shadow var(--eq-dur) var(--eq-ease-out);
+
+    &:hover {
+      transform: translateY(-4px);
+      border-color: #a9bbb2;
+      box-shadow: 0 16px 30px -20px rgba(12, 47, 44, 0.55);
+    }
+
+    /* 顶部信号线：悬停时从左向右亮起 */
+    &::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      z-index: 3;
+      height: 2px;
+      background: linear-gradient(90deg, var(--eq-lime), var(--eq-teal));
+      transform: scaleX(0);
+      transform-origin: 0 50%;
+      transition: transform 0.42s var(--eq-ease-out);
+    }
+    &:hover::before {
+      transform: scaleX(1);
+    }
+  }
+
+  .eq-hall-card__media {
+    img {
+      transition: transform 0.7s var(--eq-ease-out);
+    }
+    /* 悬停扫光：一道斜向高光掠过设备图 */
+    &::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: linear-gradient(105deg, transparent 30%, rgba(201, 235, 90, 0.24) 50%, transparent 70%);
+      transform: translateX(-110%);
+      transition: transform 0.75s var(--eq-ease-out);
+    }
+  }
+  .eq-hall-card:hover .eq-hall-card__media img {
+    transform: scale(1.06);
+  }
+  .eq-hall-card:hover .eq-hall-card__media::after {
+    transform: translateX(110%);
+  }
+  .eq-hall-card__placeholder svg {
+    animation: eq-float 4.6s ease-in-out infinite;
+  }
+
+  /* 状态点：可借 → 绿色声呐环；维修中 → 橙色呼吸 */
+  .eq-hall-card .eq-status--green .eq-status__dot {
+    animation: eq-led-pulse 2.4s ease-out infinite;
+  }
+  .eq-hall-card .eq-status--orange .eq-status__dot {
+    animation: eq-breathe 1.8s ease-in-out infinite;
+  }
+
+  /* 库存条：卡片入场后从左侧生长，条内高光循环扫过 */
+  .eq-hall-card .eq-stock__fill {
+    position: relative;
+    overflow: hidden;
+    transform-origin: 0 50%;
+    animation: eq-bar-grow-x 0.9s var(--eq-ease-out) backwards;
+    animation-delay: calc(var(--i, 0) * 34ms + 320ms);
+
+    &::after {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 55%;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.6), transparent);
+      transform: translateX(-120%);
+      animation: eq-sheen-x 3s var(--eq-ease-io) infinite;
+      animation-delay: calc(var(--i, 0) * 34ms + 1.4s);
+    }
+  }
+
+  /* 申请借用按钮：悬停轻抬，按压回落 */
+  .eq-hall-card__foot .ant-btn {
+    transition: transform 0.18s var(--eq-ease-out), box-shadow 0.18s var(--eq-ease-out);
+
+    &:not(:disabled):hover {
+      transform: translateY(-1px);
+      box-shadow: 0 8px 16px -10px rgba(12, 47, 44, 0.5);
+    }
+    &:not(:disabled):active {
+      transform: translateY(0) scale(0.985);
+    }
+  }
+
+  /* 加载 / 失败 / 空态面板轻入场 */
+  .eq-hall__panel {
+    animation: eq-fade-in 0.4s ease backwards;
   }
 
   /* 暗色模式：补齐本页用到的文字与线条令牌 */

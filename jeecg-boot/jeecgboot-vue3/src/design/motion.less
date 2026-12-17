@@ -1,0 +1,373 @@
+/**
+ * LabShare Motion System v1.6 ——「台面动效 / BENCH MOTION」
+ * 语言沿用「仪器台面 BENCH」：示波描线、信号脉冲、读数滚动、LED 点亮、扫描光束。
+ *
+ * 约定：
+ * 1) 只动 transform / opacity（进度条、环形图仅入场时动一次 stroke / scale），保证 60fps；
+ * 2) 入场动画统一用 animation-fill-mode: backwards —— 结束后释放属性，不压住 hover 的 transform；
+ * 3) 交错节拍用 --i（序号），delay = calc(var(--i) * 节拍 + 基准延迟)；
+ * 4) prefers-reduced-motion: reduce 下全部关键帧与过渡降到 0.01ms，EqCountUp 直接落定终值。
+ */
+
+:root {
+  --eq-d-fast: 160ms;
+  --eq-d-mid: 300ms;
+  --eq-d-slow: 640ms;
+  --eq-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --eq-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --eq-ease-io: cubic-bezier(0.65, 0, 0.35, 1);
+  --eq-stagger: 34ms;
+}
+
+/* ============================================================
+   一、关键帧库
+   ============================================================ */
+
+/* 路由切换：整页入场 */
+@keyframes eq-view-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* 通用上浮入场（省略 to → 收尾回到元素自身样式） */
+@keyframes eq-rise-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+}
+
+@keyframes eq-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes eq-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+
+/* LED 点亮：热力图格子 / 小方块 */
+@keyframes eq-led-on {
+  from {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+}
+
+/* 柱 / 条生长 */
+@keyframes eq-bar-grow {
+  from {
+    transform: scaleY(0);
+  }
+}
+@keyframes eq-bar-grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+
+/* 环形图分段：从 0 长到自身 dasharray（inline attribute 是隐含 to） */
+@keyframes eq-donut-grow {
+  from {
+    stroke-dasharray: 0 340;
+    opacity: 0.15;
+  }
+}
+
+/* 示波线描画：pathLength=1 后 dashoffset 1 → 0 */
+@keyframes eq-trace-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* 示波线「能量束」：pathLength=100 的短划沿轨迹循环跑动 */
+@keyframes eq-beam-run {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+/* 条内高光扫过（一次性或间隔循环） */
+@keyframes eq-sheen-x {
+  0% {
+    transform: translateX(-120%);
+  }
+  55%,
+  100% {
+    transform: translateX(120%);
+  }
+}
+
+/* 深色仪表带上的扫描光带（自左向右扫过，停顿再扫） */
+@keyframes eq-scan-band {
+  0% {
+    transform: translateX(-160%) skewX(-16deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  55% {
+    opacity: 0.8;
+  }
+  68%,
+  100% {
+    transform: translateX(520%) skewX(-16deg);
+    opacity: 0;
+  }
+}
+
+/* 光标闪烁（AI 卡片、流式回答） */
+@keyframes eq-blink {
+  0%,
+  52% {
+    opacity: 1;
+  }
+  53%,
+  100% {
+    opacity: 0;
+  }
+}
+
+/* 在线状态点声呐环 */
+@keyframes eq-ping {
+  0% {
+    box-shadow: 0 0 0 0 rgba(23, 122, 85, 0.55);
+  }
+  75%,
+  100% {
+    box-shadow: 0 0 0 6px rgba(23, 122, 85, 0);
+  }
+}
+
+/* 绿色 LED 呼吸环（设备大厅「可借」状态点） */
+@keyframes eq-led-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(23, 122, 85, 0.5);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 5px rgba(23, 122, 85, 0);
+  }
+}
+
+/* 亮色仪表带上的青色 LED 环（深色看板用） */
+@keyframes eq-led-pulse-blue {
+  0% {
+    box-shadow: 0 0 0 0 rgba(63, 185, 80, 0.55);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 7px rgba(63, 185, 80, 0);
+  }
+}
+
+@keyframes eq-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+
+@keyframes eq-beat {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  28% {
+    transform: scale(1.14);
+  }
+  56% {
+    transform: scale(1);
+  }
+}
+
+@keyframes eq-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes eq-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ============================================================
+   二、全局挂载点
+   ============================================================ */
+
+/* 路由切换：主内容首节点统一入场（排除加载遮罩） */
+.jeecg-layout-content > :first-child:not(.full-loading) {
+  animation: eq-view-in 460ms var(--eq-ease-out) both;
+}
+
+/* 通用交错入场工具类：style="--i: n" */
+.eq-in {
+  animation: eq-rise-in 560ms var(--eq-ease-out) backwards;
+  animation-delay: calc(var(--i, 0) * var(--eq-stagger));
+}
+
+/* 胶囊筛选按压回弹（保留原有颜色过渡） */
+body .eq-capsule {
+  transition: border-color var(--eq-dur) var(--eq-ease), background-color var(--eq-dur) var(--eq-ease),
+    color var(--eq-dur) var(--eq-ease), transform 130ms var(--eq-ease-out);
+}
+body .eq-capsule:active {
+  transform: scale(0.955);
+}
+
+/* 页头准星方块：轻微呼吸，暗示「仪表已上电」 */
+.eq-page-head__title::before {
+  animation: eq-breathe 3.6s ease-in-out infinite;
+}
+
+/* 空状态插图漂浮 */
+.ant-empty-img {
+  animation: eq-float 4.2s ease-in-out infinite;
+}
+
+/* 数字滚动组件自身的数值跳动由组件样式负责，这里只保证不换行抖动 */
+.eq-countup {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ============================================================
+   二·五、Ant Design 通用组件微交互（全站层 v1.6.1）
+   标准 Jeecg 列表页、弹窗、抽屉、提示条同样拥有一套「台面」节拍
+   ============================================================ */
+
+/* 表格行：数据到位后逐行落位（首行是 antd 的测量行，从第 2 个起算） */
+@keyframes eq-row-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+}
+html .ant-table-tbody > tr.ant-table-row {
+  animation: eq-row-in 360ms var(--eq-ease-out) backwards;
+}
+html .ant-table-tbody > tr.ant-table-row:nth-child(2) {
+  animation-delay: 20ms;
+}
+html .ant-table-tbody > tr.ant-table-row:nth-child(3) {
+  animation-delay: 40ms;
+}
+html .ant-table-tbody > tr.ant-table-row:nth-child(4) {
+  animation-delay: 60ms;
+}
+html .ant-table-tbody > tr.ant-table-row:nth-child(5) {
+  animation-delay: 80ms;
+}
+html .ant-table-tbody > tr.ant-table-row:nth-child(6) {
+  animation-delay: 100ms;
+}
+html .ant-table-tbody > tr.ant-table-row:nth-child(7) {
+  animation-delay: 120ms;
+}
+html .ant-table-tbody > tr.ant-table-row:nth-child(8) {
+  animation-delay: 140ms;
+}
+html .ant-table-tbody > tr.ant-table-row:nth-child(9) {
+  animation-delay: 160ms;
+}
+html .ant-table-tbody > tr.ant-table-row:nth-child(10) {
+  animation-delay: 180ms;
+}
+html .ant-table-tbody > tr.ant-table-row:nth-child(11) {
+  animation-delay: 200ms;
+}
+
+/* 弹窗 / 抽屉：内容层轻微上浮，不干扰 antd 自己的缩放过渡 */
+@keyframes eq-modal-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.975);
+  }
+}
+@keyframes eq-drawer-in {
+  from {
+    opacity: 0;
+    transform: translate3d(16px, 0, 0);
+  }
+}
+body .ant-modal .ant-modal-content {
+  animation: eq-modal-in 300ms var(--eq-ease-out) backwards;
+}
+body .ant-drawer .ant-drawer-content {
+  animation: eq-drawer-in 320ms var(--eq-ease-out) backwards;
+}
+
+/* 页内提示条（如「未选中任何数据」）轻浮入场 */
+html .ant-alert {
+  animation: eq-rise-in 380ms var(--eq-ease-out) backwards;
+}
+
+/* 按钮按压回弹：保留 antd 原有的颜色 / 边框 / 阴影过渡 */
+html .ant-btn {
+  transition: transform 130ms var(--eq-ease-out), color 0.2s ease, background-color 0.2s ease,
+    border-color 0.2s ease, box-shadow 0.2s ease;
+}
+html .ant-btn:not(:disabled):active {
+  transform: scale(0.965);
+}
+
+/* 表单控件聚焦：一圈数据青晕光，提示「通道已接通」 */
+@keyframes eq-focus-ring {
+  from {
+    box-shadow: 0 0 0 0 rgba(20, 101, 95, 0.22);
+  }
+}
+html .ant-input-affix-wrapper-focused,
+html .ant-input:focus,
+html .ant-picker-focused,
+html .ant-select-focused:not(.ant-select-disabled) .ant-select-selector,
+html textarea.ant-input:focus {
+  animation: eq-focus-ring 320ms var(--eq-ease-out) backwards;
+}
+
+/* 页签下划线：滑动时带一点弹性缓动 */
+html .ant-tabs-top > .ant-tabs-nav .ant-tabs-ink-bar {
+  transition: transform 300ms var(--eq-ease-out), width 300ms var(--eq-ease-out), left 300ms var(--eq-ease-out);
+}
+
+/* ============================================================
+   三、无障碍：减少动态
+   ============================================================ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
