@@ -538,6 +538,8 @@
 
   /** 服务入口：图标与配色统一走台面令牌，不再带已废弃的内联色值 */
   const SERVICES = [
+    { name: '智配方案', desc: '说需求自动配设备与场地', path: '/equipment-center/eqSmart', icon: 'ant-design:appstore-outlined' },
+    { name: '资源智图', desc: '一屏看清空间态势与设备', path: '/equipment-center/eqAtlas', icon: 'ant-design:bar-chart-outlined' },
     { name: '设备大厅', desc: '浏览与申请借用', path: '/equipment-center/eqEquipmentHall', icon: 'ant-design:appstore-outlined' },
     { name: '场地预约', desc: '按时段预约实验室', path: '/equipment-center/eqRoomBooking', icon: 'ant-design:calendar-outlined' },
     { name: '耗材领用', desc: '申领并跟踪发放', path: '/borrow-center/eqConsumeRecordList', icon: 'ant-design:inbox-outlined' },

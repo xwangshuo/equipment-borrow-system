@@ -14,7 +14,17 @@ public interface IEqAiService {
      *
      * @param question 用户自然语言问题
      * @param user     当前登录用户，可为空
-     * @return intent / answer / items / suggestions
+     * @return intent / answer / items / suggestions / tool
      */
     Map<String, Object> ask(String question, LoginUser user);
+
+    /**
+     * 工具注册表：total + tools（name/label/description/intent/samples/readOnly）
+     */
+    Map<String, Object> tools();
+
+    /**
+     * 内置评测集：逐条调用真实 ask 对比意图，返回通过率、平均耗时与明细。
+     */
+    Map<String, Object> eval();
 }

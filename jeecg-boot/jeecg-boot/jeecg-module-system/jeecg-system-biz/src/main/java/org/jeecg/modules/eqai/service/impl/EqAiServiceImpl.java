@@ -5,6 +5,8 @@ import org.jeecg.common.system.vo.LoginUser;
 import org.jeecg.modules.eqai.entity.EqAiFaq;
 import org.jeecg.modules.eqai.mapper.EqAiFaqMapper;
 import org.jeecg.modules.eqai.service.IEqAiService;
+import org.jeecg.modules.eqai.tool.EqAiTool;
+import org.jeecg.modules.eqai.tool.EqAiToolRegistry;
 import org.jeecg.modules.eqbooking.entity.EqBooking;
 import org.jeecg.modules.eqbooking.service.IEqBookingService;
 import org.jeecg.modules.eqconsumable.entity.EqConsumable;
@@ -15,6 +17,8 @@ import org.jeecg.modules.eqdisposal.entity.EqDisposal;
 import org.jeecg.modules.eqdisposal.service.IEqDisposalService;
 import org.jeecg.modules.eqequipment.entity.EqEquipment;
 import org.jeecg.modules.eqequipment.service.IEqEquipmentService;
+import org.jeecg.modules.equipment.entity.EqCategory;
+import org.jeecg.modules.equipment.service.IEqCategoryService;
 import org.jeecg.modules.eqroom.entity.EqRoom;
 import org.jeecg.modules.eqroom.service.IEqRoomService;
 import org.jeecg.modules.eqtransfer.entity.EqTransfer;
@@ -22,8 +26,8 @@ import org.jeecg.modules.eqtransfer.service.IEqTransferService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
-import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -31,13 +35,36 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * @Description: 实验室智能助手实现：先做意图识别，再按意图查实时数据或规则知识库，最后拼成自然语言回答
+ * @Description: 实验室智能助手实现：先做意图识别，再按意图查实时数据或规则知识库，最后拼成自然语言回答；
+ * v2.0 增加统一工具注册表、可解释调用轨迹（tool + elapsedMs）与同类替代推荐。
  */
 @Service
 public class EqAiServiceImpl implements IEqAiService {
 
     private static final DateTimeFormatter DT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("yyyy-MM-dd");
+
+    /** 内置评测集：问题 + 期望意图，覆盖 greeting/stats/todo/lowstock/room/consumable/recommend/equipment/alternative/faq×2/fallback 共 12 条 */
+    private static final String[][] EVAL_CASES = {
+            {"你好，你能做什么", "greeting"},
+            {"平台整体资源概览一下", "stats"},
+            {"当前待办有哪些", "todo"},
+            {"哪些耗材低于预警线", "lowstock"},
+            {"明天晚上 7 点有空的实验室", "room"},
+            {"网线还剩多少", "consumable"},
+            {"做嵌入式实验需要什么设备", "recommend"},
+            {"数字示波器还有几台能借", "equipment"},
+            {"台式机有没有平替设备", "alternative"},
+            {"借用流程是什么", "faq"},
+            {"设备坏了怎么报修", "faq"},
+            {"今天天气怎么样", "fallback"},
+    };
+
+    /** 同类替代意图触发词 */
+    private static final String[] ALT_TRIGGERS = {
+            "替代", "平替", "换一个", "换成别的", "还有别的", "其他同类",
+            "同类的还有", "借完了还能借", "同类替代", "替代品", "换别的", "同类还有"
+    };
 
     /** 实验场景 -> 需要设备的名称片段，用来做“搭个 XX 实验要什么设备”的推荐 */
     private static final Map<String, String[]> SCENE = new LinkedHashMap<>();
@@ -71,6 +98,7 @@ public class EqAiServiceImpl implements IEqAiService {
         EQUIP_ALIAS.put("万用表", "数字万用表");
         EQUIP_ALIAS.put("树莓派", "树莓派实验套件");
         EQUIP_ALIAS.put("无线", "无线 AP");
+        EQUIP_ALIAS.put("3d打印", "3D 打印机");
         EQUIP_ALIAS.put("3d", "3D 打印机");
         EQUIP_ALIAS.put("扫描仪", "佳能扫描仪");
         EQUIP_ALIAS.put("服务器", "戴尔服务器");
@@ -93,9 +121,61 @@ public class EqAiServiceImpl implements IEqAiService {
     private IEqDisposalService disposalService;
     @Autowired
     private EqAiFaqMapper faqMapper;
+    @Autowired
+    private IEqCategoryService categoryService;
 
     @Override
     public Map<String, Object> ask(String question, LoginUser user) {
+        long t0 = System.currentTimeMillis();
+        Map<String, Object> res = route(question, user);
+        res.put("tool", toolBlock(res.get("intent"), t0));
+        return res;
+    }
+
+    @Override
+    public Map<String, Object> tools() {
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("total", EqAiToolRegistry.total());
+        res.put("tools", EqAiToolRegistry.all());
+        return res;
+    }
+
+    @Override
+    public Map<String, Object> eval() {
+        List<Map<String, Object>> cases = new ArrayList<>();
+        int passed = 0;
+        long totalMs = 0;
+        for (String[] c : EVAL_CASES) {
+            long t0 = System.currentTimeMillis();
+            Map<String, Object> r = ask(c[0], null);
+            long ms = System.currentTimeMillis() - t0;
+            totalMs += ms;
+            String actual = String.valueOf(r.get("intent"));
+            boolean pass = c[1].equals(actual);
+            if (pass) {
+                passed++;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("question", c[0]);
+            row.put("expectedIntent", c[1]);
+            row.put("actualIntent", actual);
+            row.put("pass", pass);
+            row.put("ms", ms);
+            cases.add(row);
+        }
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("total", EVAL_CASES.length);
+        res.put("passed", passed);
+        res.put("accuracy", round2(passed * 100.0 / EVAL_CASES.length));
+        res.put("avgMs", round1(totalMs / (double) EVAL_CASES.length));
+        res.put("generatedAt", LocalDateTime.now().format(DT));
+        res.put("cases", cases);
+        return res;
+    }
+
+    // ---------------- 意图路由 ----------------
+
+    private Map<String, Object> route(String question, LoginUser user) {
         String q = question == null ? "" : question.trim();
         Map<String, Object> res = new LinkedHashMap<>();
         if (q.isEmpty()) {
@@ -136,6 +216,15 @@ public class EqAiServiceImpl implements IEqAiService {
         if (containsAny(lower, "需要什么设备", "要哪些设备", "用什么设备", "推荐设备", "搭", "组建", "做什么实验", "清单")) {
             return recommend(q, lower);
         }
+        // 同类替代：置于 equipment 泛化规则之前判断，避免“平替/替代”被库存关键词抢先
+        if (containsAny(lower, ALT_TRIGGERS)) {
+            Map<String, Object> alt = alternative(q, lower);
+            if (alt != null) {
+                return alt;
+            }
+            // 触发了替代意图但识别不出具体设备，回退规则知识库
+            return faq(q);
+        }
         if (containsAny(lower, "能借", "可借", "还有", "还剩", "剩余", "剩几", "几台", "库存", "库存量", "余量", "多少", "能不能借")) {
             return equipment(lower);
         }
@@ -151,23 +240,25 @@ public class EqAiServiceImpl implements IEqAiService {
     private Map<String, Object> equipment(String lower) {
         List<EqEquipment> all = equipmentService.list(new QueryWrapper<EqEquipment>()
                 .eq("del_flag", 0).ne("status", "4"));
-        List<EqEquipment> hits = new ArrayList<>();
+        // 完整设备名命中的优先级高于别名命中：问「3D 打印机」时不再把「惠普激光打印机」一并带出
+        List<EqEquipment> directHits = new ArrayList<>();
+        List<EqEquipment> aliasHits = new ArrayList<>();
         for (EqEquipment e : all) {
             String name = e.getEquipmentName() == null ? "" : e.getEquipmentName();
             String plain = name.replace(" ", "").toLowerCase();
             boolean hit = lower.replace(" ", "").contains(plain) || plain.contains(lower.replace(" ", ""));
-            if (!hit) {
-                for (Map.Entry<String, String> en : EQUIP_ALIAS.entrySet()) {
-                    if (lower.contains(en.getKey()) && name.equals(en.getValue())) {
-                        hit = true;
-                        break;
-                    }
+            if (hit) {
+                directHits.add(e);
+                continue;
+            }
+            for (Map.Entry<String, String> en : EQUIP_ALIAS.entrySet()) {
+                if (lower.contains(en.getKey()) && name.equals(en.getValue())) {
+                    aliasHits.add(e);
+                    break;
                 }
             }
-            if (hit) {
-                hits.add(e);
-            }
         }
+        List<EqEquipment> hits = directHits.isEmpty() ? aliasHits : directHits;
         if (hits.isEmpty()) {
             return build("unknown", "", Collections.emptyList(), defaultSuggestions());
         }
@@ -192,6 +283,119 @@ public class EqAiServiceImpl implements IEqAiService {
         }
         return build("equipment", sb.toString(), items, Arrays.asList(
                 "借用流程是什么", "这个设备超期怎么算", "同类的还有哪些能借"));
+    }
+
+    // ---------------- 同类替代推荐（v2.0 新增） ----------------
+
+    /**
+     * 识别被指设备并推荐同分类下可借、状态正常的其他设备。
+     *
+     * @return 替代结果；识别不出设备时返回 null，由调用方回退 faq
+     */
+    private Map<String, Object> alternative(String raw, String lower) {
+        List<EqEquipment> all = equipmentService.list(new QueryWrapper<EqEquipment>()
+                .eq("del_flag", 0).ne("status", "4"));
+        EqEquipment target = matchTarget(lower, all);
+        if (target == null) {
+            return null;
+        }
+        String catId = target.getCategoryId();
+        String catName = categoryNames().getOrDefault(catId, nvl(catId));
+        int avail = target.getAvailableNum() == null ? 0 : target.getAvailableNum();
+
+        List<EqEquipment> others = new ArrayList<>();
+        for (EqEquipment e : all) {
+            if (e.getId() == null || e.getId().equals(target.getId())) {
+                continue;
+            }
+            if (!Objects.equals(catId, e.getCategoryId())) {
+                continue;
+            }
+            if (e.getAvailableNum() == null || e.getAvailableNum() <= 0) {
+                continue;
+            }
+            if (!"1".equals(e.getStatus())) {
+                continue;
+            }
+            others.add(e);
+        }
+        others.sort((a, b) -> Integer.compare(
+                b.getAvailableNum() == null ? 0 : b.getAvailableNum(),
+                a.getAvailableNum() == null ? 0 : a.getAvailableNum()));
+        if (others.size() > 3) {
+            others = new ArrayList<>(others.subList(0, 3));
+        }
+
+        List<Map<String, Object>> items = new ArrayList<>();
+        StringBuilder sb = new StringBuilder();
+        sb.append(nvl(target.getEquipmentName())).append(" 当前可借 ").append(avail).append(" 台；");
+        if (others.isEmpty()) {
+            sb.append("同属").append(catName).append("暂无其他可借的同类设备。可以先去「资源中心 → 设备大厅」排队等待归还，或调整借用时间、更换实验场景方案。");
+            return build("alternative", sb.toString(), Collections.emptyList(),
+                    Arrays.asList("示波器还有几台能借", "做嵌入式实验需要什么设备", "借用流程是什么"));
+        }
+        sb.append("同属").append(catName).append("可替代设备：");
+        for (EqEquipment e : others) {
+            int a = e.getAvailableNum() == null ? 0 : e.getAvailableNum();
+            int t = e.getTotalNum() == null ? 0 : e.getTotalNum();
+            sb.append(e.getEquipmentName()).append("（可借 ").append(a).append(" 台 · ")
+                    .append(nvl(e.getLocation())).append("）；");
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("title", e.getEquipmentName());
+            item.put("desc", "同类" + catName + " · 可借 " + a + " / 共 " + t + " 台 · " + nvl(e.getLocation()));
+            item.put("tag", "可替代");
+            item.put("tone", "ok");
+            items.add(item);
+        }
+        sb.append("可去「资源中心 → 设备大厅」查看详情并提交借用申请。");
+        return build("alternative", sb.toString(), items,
+                Arrays.asList("这个设备超期怎么算", "做嵌入式实验需要什么设备", "借用流程是什么"));
+    }
+
+    /** 按别名 / 设备名在台账中匹配被指设备（有多个别名命中时取最长关键词，避免「3D打印机」被「打印」抢先命中） */
+    private EqEquipment matchTarget(String lower, List<EqEquipment> all) {
+        String plain = lower.replace(" ", "");
+        Map.Entry<String, String> best = null;
+        String bestKey = "";
+        for (Map.Entry<String, String> en : EQUIP_ALIAS.entrySet()) {
+            String key = en.getKey().replace(" ", "").toLowerCase();
+            if (plain.contains(key) && key.length() > bestKey.length()) {
+                best = en;
+                bestKey = key;
+            }
+        }
+        if (best != null) {
+            for (EqEquipment e : all) {
+                if (best.getValue().equals(nvl(e.getEquipmentName()))) {
+                    return e;
+                }
+            }
+        }
+        for (EqEquipment e : all) {
+            String p = nvl(e.getEquipmentName()).replace(" ", "").toLowerCase();
+            if (!p.isEmpty() && plain.contains(p)) {
+                return e;
+            }
+        }
+        return null;
+    }
+
+    /** 类别 ID -> 类别名；类别服务不可用时返回空 Map，调用方用 categoryId 兜底 */
+    private Map<String, String> categoryNames() {
+        Map<String, String> map = new HashMap<>();
+        if (categoryService == null) {
+            return map;
+        }
+        try {
+            List<EqCategory> list = categoryService.list();
+            if (list != null) {
+                for (EqCategory c : list) {
+                    map.put(c.getId(), c.getCategoryName());
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return map;
     }
 
     // ---------------- 场地空闲 ----------------
@@ -396,7 +600,7 @@ public class EqAiServiceImpl implements IEqAiService {
     private Map<String, Object> lowStock() {
         List<EqConsumable> low = consumableService.listLowStock();
         if (low.isEmpty()) {
-            return build("consumable", "当前没有低于预警线的耗材，全部品类库存都在安全区间。", Collections.emptyList(),
+            return build("lowstock", "当前没有低于预警线的耗材，全部品类库存都在安全区间。", Collections.emptyList(),
                     Arrays.asList("耗材还剩多少", "耗材领用规则", "耗材要归还吗"));
         }
         List<Map<String, Object>> items = new ArrayList<>();
@@ -413,7 +617,7 @@ public class EqAiServiceImpl implements IEqAiService {
                     .append(c.getWarnThreshold()).append("）；");
         }
         sb.append("建议在「耗材台账」里做入库或直接联系供应商补货。");
-        return build("consumable", sb.toString(), items, Arrays.asList("网线还剩多少", "耗材领用规则", "怎么入库"));
+        return build("lowstock", sb.toString(), items, Arrays.asList("网线还剩多少", "耗材领用规则", "怎么入库"));
     }
 
     private Map<String, Object> consumableOverview() {
@@ -515,11 +719,6 @@ public class EqAiServiceImpl implements IEqAiService {
         return build("faq", best.getAnswer(), Collections.emptyList(), related(best));
     }
 
-    private Map<String, Object> faqLower(String keyword) {
-        String q = keyword;
-        return faq(q);
-    }
-
     private List<String> related(EqAiFaq f) {
         if ("借用".equals(f.getCategory())) {
             return Arrays.asList("借用流程是什么", "超期怎么处理", "设备坏了怎么赔");
@@ -545,6 +744,18 @@ public class EqAiServiceImpl implements IEqAiService {
         res.put("items", items);
         res.put("suggestions", suggestions);
         return res;
+    }
+
+    /** 组装本次问答的工具调用轨迹：注册表信息 + 真实耗时 */
+    private Map<String, Object> toolBlock(Object intentObj, long t0) {
+        EqAiTool tool = EqAiToolRegistry.byIntent(String.valueOf(intentObj));
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("name", tool.getName());
+        m.put("label", tool.getLabel());
+        m.put("description", tool.getDescription());
+        m.put("readOnly", Boolean.TRUE);
+        m.put("elapsedMs", Math.max(0, System.currentTimeMillis() - t0));
+        return m;
     }
 
     private Map<String, Object> kv(String title, String value, String desc, String tone) {
@@ -587,6 +798,14 @@ public class EqAiServiceImpl implements IEqAiService {
 
     private String nvl(Object o) {
         return o == null ? "" : String.valueOf(o);
+    }
+
+    private double round2(double v) {
+        return Math.round(v * 100.0) / 100.0;
+    }
+
+    private double round1(double v) {
+        return Math.round(v * 10.0) / 10.0;
     }
 
     private List<String> defaultSuggestions() {
